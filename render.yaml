@@ -1,0 +1,28 @@
+# Render > New > Blueprint > chọn repo này
+services:
+  - type: web
+    name: on-toan-api
+    runtime: rust
+    plan: free
+    region: virginia # cùng vùng với Neon (us-east-1)
+    buildCommand: cargo build --release --locked
+    startCommand: ./target/release/on-toan-api
+    # Migration chạy trước khi mở cổng: lỗi migration thì bản cũ vẫn tiếp tục phục vụ.
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_NAME
+        value: Thầy giáo
+      - key: AI_MODEL_GENERATE
+        value: claude-opus-5-5
+      - key: AI_MODEL_CHAT
+        value: claude-opus-5-5
+      - key: COOKIE_SECURE
+        value: "true"

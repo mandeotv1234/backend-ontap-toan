@@ -1,0 +1,184 @@
+mod admin;
+mod ai;
+mod assignments;
+mod attempts;
+mod auth;
+mod classes;
+mod db;
+mod error;
+mod exams;
+mod grading;
+mod images;
+mod practice;
+mod stats;
+
+use axum::{
+    Json, Router,
+    extract::DefaultBodyLimit,
+    routing::{delete, get, post, put},
+};
+use serde_json::{Value, json};
+use sqlx::{PgPool, postgres::PgPoolOptions};
+use std::{
+    collections::HashMap,
+    env,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use tokio::sync::Semaphore;
+use tower_http::{compression::CompressionLayer, trace::TraceLayer};
+use uuid::Uuid;
+
+#[derive(Clone)]
+pub struct App {
+    pub db: PgPool,
+    pub ai: Option<anthropic::Client>,
+    pub gen_model: Arc<str>,
+    pub chat_model: Arc<str>,
+    /// Argon2 tốn khoảng 19 MB mỗi lần băm, máy free chỉ có 512 MB.
+    pub hashing: Arc<Semaphore>,
+    pub gen_slots: Arc<Semaphore>,
+    pub login_fails: Arc<Mutex<HashMap<String, (u32, Instant)>>>,
+    pub dummy_hash: String,
+    pub cookie_secure: bool,
+}
+
+fn var(key: &str) -> Option<String> {
+    env::var(key).ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
+}
+
+#[tokio::main]
+async fn main() {
+    dotenvy::dotenv().ok();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
+    let url = var("DATABASE_URL").expect("Thiếu DATABASE_URL, xem backend/.env.example");
+    let db = PgPoolOptions::new()
+        .max_connections(8)
+        // Neon ngủ khi rảnh, lần kết nối đầu có thể mất vài giây.
+        .acquire_timeout(Duration::from_secs(30))
+        .idle_timeout(Duration::from_secs(240))
+        .connect(&url)
+        .await
+        .expect("Không kết nối được cơ sở dữ liệu, hãy kiểm tra DATABASE_URL");
+    sqlx::migrate!().run(&db).await.expect("Không tạo được bảng dữ liệu");
+
+    let mut app = App {
+        db,
+        ai: var("ANTHROPIC_API_KEY").map(|_| anthropic::Client::from_env().expect("Cấu hình Claude API không hợp lệ")),
+        gen_model: var("AI_MODEL_GENERATE").unwrap_or("claude-opus-5-5".into()).into(),
+        chat_model: var("AI_MODEL_CHAT").unwrap_or("claude-opus-5-5".into()).into(),
+        hashing: Arc::new(Semaphore::new(2)),
+        gen_slots: Arc::new(Semaphore::new(3)),
+        login_fails: Default::default(),
+        dummy_hash: String::new(),
+        cookie_secure: var("COOKIE_SECURE").as_deref() != Some("false"),
+    };
+    app.dummy_hash = auth::hash_password(&app, "khong-co-tai-khoan".into()).await.map_err(|e| e.1).expect("argon2");
+    let admin = auth::bootstrap_admin(&app).await.map_err(|e| e.1).expect("Không tạo được tài khoản quản trị");
+    if let Some(admin) = admin {
+        seed_bank(&app.db, admin).await.expect("Không nạp được câu hỏi mẫu");
+    }
+    // Đề đang tạo dở khi máy chủ tắt sẽ không bao giờ xong.
+    sqlx::query("update ai_jobs set status = 'failed', error = 'Máy chủ vừa khởi động lại, hãy tạo lại đề' where status = 'running'").execute(&app.db).await.expect("ai_jobs");
+
+    let port = var("PORT").and_then(|p| p.parse().ok()).unwrap_or(8080);
+    let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await.expect("Cổng đang được dùng");
+    tracing::info!("Chạy tại http://localhost:{port}, AI: {}", if app.ai.is_some() { "bật" } else { "tắt" });
+    axum::serve(listener, router(app)).with_graceful_shutdown(shutdown()).await.expect("server");
+}
+async fn shutdown() {
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal");
+    tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = term.recv() => {} }
+}
+
+fn router(app: App) -> Router {
+    let api = Router::new()
+        .route("/health", get(|| async { Json(json!({ "ok": true })) }))
+        .route("/topics", get(exams::topics))
+        .route("/auth/register", post(auth::register))
+        .route("/auth/login", post(auth::login))
+        .route("/auth/logout", post(auth::logout))
+        .route("/me", get(auth::me).put(auth::update_me))
+        .route("/me/password", put(auth::change_password))
+        .route("/admin/users", get(admin::users).post(admin::create_user))
+        .route("/admin/users/{id}", put(admin::edit_user))
+        .route("/admin/overview", get(admin::overview))
+        .route("/admin/settings", put(admin::save_settings))
+        .route("/teacher/home", get(stats::teacher_home))
+        .route("/teacher/students/{id}", get(stats::of_student))
+        .route("/teacher/attempts/{id}", get(attempts::teacher_view))
+        .route("/classes", get(classes::list).post(classes::create))
+        .route("/classes/{id}", get(classes::info).put(classes::update))
+        .route("/classes/{id}/members/{student}", delete(classes::remove_member))
+        .route("/bank", get(exams::bank).post(exams::bank_add))
+        .route("/bank/{id}", put(exams::bank_update).delete(exams::bank_delete))
+        .route("/exams", get(exams::list).post(exams::create))
+        .route("/exams/import", post(ai::import))
+        .route("/exams/{id}", get(exams::info).put(exams::update).delete(exams::delete))
+        .route("/exams/{id}/duplicate", post(exams::duplicate))
+        .route("/exams/{id}/publish", post(exams::publish))
+        .route("/exams/{id}/order", put(exams::reorder))
+        .route("/exams/{id}/from-bank", post(exams::add_from_bank))
+        .route("/exams/{id}/to-bank", post(exams::save_to_bank))
+        .route("/exams/{id}/assign", post(assignments::create))
+        .route("/exams/{id}/questions", post(exams::add_question))
+        .route("/exams/{id}/questions/{qid}", put(exams::update_question).delete(exams::delete_question))
+        .route("/exams/{id}/questions/{qid}/confirm", post(exams::confirm_question))
+        .route("/assignments/{id}", get(assignments::results).put(assignments::update).delete(assignments::delete))
+        .route("/student/classes", get(classes::mine).post(classes::join))
+        .route("/student/assignments", get(attempts::assignments))
+        .route("/student/assignments/{id}/start", post(attempts::start))
+        .route("/student/history", get(attempts::history))
+        .route("/student/stats", get(stats::mine))
+        .route("/student/mistakes", get(practice::mistakes).post(practice::retry))
+        .route("/student/practice", post(practice::create))
+        .route("/student/practice/{exam}/start", post(practice::again))
+        .route("/attempts/{id}", get(attempts::view).put(attempts::save))
+        .route("/attempts/{id}/submit", post(attempts::submit))
+        .route("/attempts/{id}/leave", post(attempts::leave_tab))
+        .route("/attempts/{id}/questions/{qid}/chat", get(ai::chat_history).post(ai::chat))
+        .route("/images", post(images::upload))
+        .route("/images/{id}", get(images::show))
+        .route("/ai/status", get(ai::status))
+        .route("/ai/exams", post(ai::generate))
+        .route("/ai/jobs/{id}", get(ai::job))
+        .route("/ai/question", post(ai::one_question))
+        .route("/ai/manual-prompt", post(ai::manual_prompt))
+        .fallback(|| async { error::not_found() });
+    Router::new()
+        .nest("/api", api)
+        .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
+        .layer(CompressionLayer::new())
+        .layer(TraceLayer::new_for_http())
+        .with_state(app)
+}
+
+/// Câu hỏi khởi đầu để học sinh luyện được ngay khi web còn trống.
+async fn seed_bank(db: &PgPool, owner: Uuid) -> sqlx::Result<()> {
+    let has: bool = sqlx::query_scalar("select exists(select 1 from bank_questions)").fetch_one(db).await?;
+    if has {
+        return Ok(());
+    }
+    let seed: Value = serde_json::from_str(include_str!("../seed.json")).expect("seed.json");
+    sqlx::query("insert into bank_questions (owner_id, kind, grade, topic, level, stem, options, answer, solution, is_public)
+        select $1, kind, grade, topic, level, stem, coalesce(options, '[]'), answer, solution, true
+        from jsonb_to_recordset($2) q(kind text, grade int, topic text, level text, stem text, options jsonb, answer jsonb, solution text)")
+        .bind(owner).bind(seed).execute(db).await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+    #[test]
+    fn seed_questions_are_valid() {
+        let seed: Vec<Value> = serde_json::from_str(include_str!("../seed.json")).unwrap();
+        for q in seed {
+            let s = |k: &str| q[k].as_str().unwrap_or_default().to_owned();
+            let options: Vec<String> = serde_json::from_value(q["options"].clone()).unwrap_or_default();
+            crate::grading::check_question(&s("kind"), &s("level"), &s("topic"), &s("stem"), &options, &q["answer"]).unwrap_or_else(|e| panic!("{e}: {}", s("stem")));
+            let topics = crate::exams::TOPICS.iter().find(|(g, _)| q["grade"] == *g).unwrap().1;
+            assert!(topics.contains(&s("topic").as_str()), "{}", s("topic"));
+        }
+    }
+}

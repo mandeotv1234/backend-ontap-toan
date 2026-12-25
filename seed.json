@@ -1,0 +1,402 @@
+[
+ {
+  "grade": 10,
+  "topic": "Mệnh đề và tập hợp",
+  "level": "NB",
+  "kind": "mcq",
+  "stem": "Cho $A=\\{1;2;3;4\\}$ và $B=\\{3;4;5\\}$. Tập hợp $A\\cap B$ là",
+  "options": [
+   "$\\{3;4\\}$",
+   "$\\{1;2\\}$",
+   "$\\{1;2;3;4;5\\}$",
+   "$\\{5\\}$"
+  ],
+  "answer": 0,
+  "solution": "Giao của hai tập hợp gồm các phần tử thuộc cả hai tập. Hai phần tử $3$ và $4$ cùng thuộc $A$ và $B$, nên $A\\cap B=\\{3;4\\}$."
+ },
+ {
+  "grade": 10,
+  "topic": "Bất phương trình bậc nhất hai ẩn",
+  "level": "TH",
+  "kind": "mcq",
+  "stem": "Cặp số nào là nghiệm của bất phương trình $2x-y>3$?",
+  "options": [
+   "$(1;0)$",
+   "$(3;1)$",
+   "$(2;1)$",
+   "$(0;-3)$"
+  ],
+  "answer": 1,
+  "solution": "Thay từng cặp số vào vế trái $2x-y$: $(1;0)$ được $2$; $(3;1)$ được $5$; $(2;1)$ được $3$; $(0;-3)$ được $3$. Bất phương trình yêu cầu **lớn hơn hẳn** $3$ nên chỉ $(3;1)$ thỏa mãn."
+ },
+ {
+  "grade": 10,
+  "topic": "Hệ thức lượng trong tam giác",
+  "level": "TH",
+  "kind": "mcq",
+  "stem": "Tam giác $ABC$ có $AB=5$, $AC=8$, $\\widehat{A}=60^\\circ$. Độ dài cạnh $BC$ bằng",
+  "options": [
+   "$7$",
+   "$\\sqrt{129}$",
+   "$49$",
+   "$\\sqrt{89}$"
+  ],
+  "answer": 0,
+  "solution": "Theo định lí côsin: $BC^2=AB^2+AC^2-2\\cdot AB\\cdot AC\\cdot\\cos A=25+64-2\\cdot5\\cdot8\\cdot\\dfrac12=49$. Vậy $BC=7$."
+ },
+ {
+  "grade": 10,
+  "topic": "Vectơ",
+  "level": "NB",
+  "kind": "mcq",
+  "stem": "Với ba điểm $A$, $B$, $C$ bất kì, đẳng thức nào đúng?",
+  "options": [
+   "$\\overrightarrow{AB}+\\overrightarrow{BC}=\\overrightarrow{CA}$",
+   "$\\overrightarrow{AB}+\\overrightarrow{AC}=\\overrightarrow{BC}$",
+   "$\\overrightarrow{AB}+\\overrightarrow{BC}=\\overrightarrow{AC}$",
+   "$\\overrightarrow{AB}-\\overrightarrow{AC}=\\overrightarrow{BC}$"
+  ],
+  "answer": 2,
+  "solution": "Quy tắc ba điểm: $\\overrightarrow{AB}+\\overrightarrow{BC}=\\overrightarrow{AC}$. Chú ý $\\overrightarrow{AB}-\\overrightarrow{AC}=\\overrightarrow{CB}$, ngược hướng với $\\overrightarrow{BC}$."
+ },
+ {
+  "grade": 10,
+  "topic": "Thống kê (mẫu số liệu không ghép nhóm)",
+  "level": "TH",
+  "kind": "short",
+  "stem": "Điểm kiểm tra của 5 học sinh là $6;\\ 7;\\ 7;\\ 8;\\ 9$. Tính số trung bình của mẫu số liệu.",
+  "options": [],
+  "answer": "7,4",
+  "solution": "$\\overline{x}=\\dfrac{6+7+7+8+9}{5}=\\dfrac{37}{5}=7{,}4$."
+ },
+ {
+  "grade": 10,
+  "topic": "Hàm số bậc hai và đồ thị",
+  "level": "TH",
+  "kind": "tf",
+  "stem": "Cho hàm số $y=x^2-4x+3$ có đồ thị là parabol $(P)$.",
+  "options": [
+   "$(P)$ có đỉnh $I(2;-1)$.",
+   "Hàm số đồng biến trên khoảng $(-\\infty;2)$.",
+   "$(P)$ cắt trục hoành tại hai điểm phân biệt.",
+   "Giá trị lớn nhất của hàm số trên đoạn $[0;3]$ bằng $0$."
+  ],
+  "answer": [
+   true,
+   false,
+   true,
+   false
+  ],
+  "solution": "- Hoành độ đỉnh $x=-\\dfrac{b}{2a}=2$, tung độ $y(2)=4-8+3=-1$: ý thứ nhất **đúng**.\n- Vì $a=1>0$ nên hàm số nghịch biến trên $(-\\infty;2)$: ý thứ hai **sai**.\n- $x^2-4x+3=0$ có hai nghiệm $x=1$, $x=3$: ý thứ ba **đúng**.\n- Trên $[0;3]$: $y(0)=3$, $y(2)=-1$, $y(3)=0$, giá trị lớn nhất là $3$: ý thứ tư **sai**."
+ },
+ {
+  "grade": 10,
+  "topic": "Tọa độ trong mặt phẳng",
+  "level": "TH",
+  "kind": "mcq",
+  "stem": "Khoảng cách từ điểm $M(1;2)$ đến đường thẳng $\\Delta: 3x+4y-1=0$ bằng",
+  "options": [
+   "$10$",
+   "$\\dfrac{12}{5}$",
+   "$\\dfrac{2}{5}$",
+   "$2$"
+  ],
+  "answer": 3,
+  "solution": "$d(M,\\Delta)=\\dfrac{|3\\cdot1+4\\cdot2-1|}{\\sqrt{3^2+4^2}}=\\dfrac{10}{5}=2$."
+ },
+ {
+  "grade": 10,
+  "topic": "Đại số tổ hợp",
+  "level": "TH",
+  "kind": "short",
+  "stem": "Có bao nhiêu cách chọn 3 học sinh từ một nhóm 10 học sinh để đi trực nhật?",
+  "options": [],
+  "answer": "120",
+  "solution": "Chọn 3 người không kể thứ tự là một tổ hợp chập 3 của 10: $C_{10}^3=\\dfrac{10\\cdot9\\cdot8}{3!}=120$."
+ },
+ {
+  "grade": 10,
+  "topic": "Xác suất cổ điển",
+  "level": "TH",
+  "kind": "mcq",
+  "stem": "Gieo đồng thời hai con xúc xắc cân đối. Xác suất để tổng số chấm bằng $7$ là",
+  "options": [
+   "$\\dfrac{1}{12}$",
+   "$\\dfrac{1}{6}$",
+   "$\\dfrac{7}{36}$",
+   "$\\dfrac{5}{36}$"
+  ],
+  "answer": 1,
+  "solution": "Không gian mẫu có $6\\cdot6=36$ kết quả. Các kết quả có tổng $7$: $(1;6),(2;5),(3;4),(4;3),(5;2),(6;1)$, gồm $6$ kết quả. Xác suất là $\\dfrac{6}{36}=\\dfrac16$."
+ },
+ {
+  "grade": 11,
+  "topic": "Hàm số lượng giác và phương trình lượng giác",
+  "level": "NB",
+  "kind": "mcq",
+  "stem": "Tập nghiệm của phương trình $\\sin x=1$ là",
+  "options": [
+   "$\\left\\{k2\\pi,\\ k\\in\\mathbb{Z}\\right\\}$",
+   "$\\left\\{\\dfrac{\\pi}{2}+k\\pi,\\ k\\in\\mathbb{Z}\\right\\}$",
+   "$\\left\\{\\dfrac{\\pi}{2}+k2\\pi,\\ k\\in\\mathbb{Z}\\right\\}$",
+   "$\\left\\{-\\dfrac{\\pi}{2}+k2\\pi,\\ k\\in\\mathbb{Z}\\right\\}$"
+  ],
+  "answer": 2,
+  "solution": "Trên đường tròn lượng giác, $\\sin x=1$ chỉ tại điểm ứng với góc $\\dfrac{\\pi}{2}$, nên $x=\\dfrac{\\pi}{2}+k2\\pi$ với $k\\in\\mathbb{Z}$."
+ },
+ {
+  "grade": 11,
+  "topic": "Dãy số, cấp số cộng, cấp số nhân",
+  "level": "TH",
+  "kind": "short",
+  "stem": "Cấp số cộng $(u_n)$ có $u_1=3$ và công sai $d=4$. Tính $u_{10}$.",
+  "options": [],
+  "answer": "39",
+  "solution": "$u_n=u_1+(n-1)d$ nên $u_{10}=3+9\\cdot4=39$."
+ },
+ {
+  "grade": 11,
+  "topic": "Thống kê (mẫu số liệu ghép nhóm)",
+  "level": "TH",
+  "kind": "short",
+  "stem": "Thời gian tự học trong ngày của 20 học sinh được cho trong bảng:\n\n| Thời gian (giờ) | $[0;2)$ | $[2;4)$ | $[4;6)$ |\n|---|---|---|---|\n| Số học sinh | 5 | 10 | 5 |\n\nTính số trung bình (giờ) của mẫu số liệu ghép nhóm.",
+  "options": [],
+  "answer": "3",
+  "solution": "Giá trị đại diện các nhóm là $1;\\ 3;\\ 5$. Số trung bình: $\\dfrac{5\\cdot1+10\\cdot3+5\\cdot5}{20}=\\dfrac{60}{20}=3$ (giờ)."
+ },
+ {
+  "grade": 11,
+  "topic": "Giới hạn và hàm số liên tục",
+  "level": "TH",
+  "kind": "mcq",
+  "stem": "Giá trị của $\\lim\\limits_{x\\to 2}\\dfrac{x^2-4}{x-2}$ bằng",
+  "options": [
+   "$4$",
+   "$0$",
+   "$2$",
+   "$+\\infty$"
+  ],
+  "answer": 0,
+  "solution": "Dạng $\\dfrac00$ nên rút gọn: $\\dfrac{x^2-4}{x-2}=x+2$ khi $x\\ne2$. Vậy giới hạn bằng $2+2=4$."
+ },
+ {
+  "grade": 11,
+  "topic": "Hàm số mũ và hàm số lôgarit",
+  "level": "TH",
+  "kind": "mcq",
+  "stem": "Nghiệm của phương trình $\\log_2(x-1)=3$ là",
+  "options": [
+   "$x=7$",
+   "$x=9$",
+   "$x=10$",
+   "$x=8$"
+  ],
+  "answer": 1,
+  "solution": "Điều kiện $x>1$. Phương trình tương đương $x-1=2^3=8$, suy ra $x=9$ (thỏa mãn điều kiện)."
+ },
+ {
+  "grade": 11,
+  "topic": "Quan hệ vuông góc trong không gian",
+  "level": "VD",
+  "kind": "tf",
+  "stem": "Cho hình chóp $S.ABCD$ có đáy $ABCD$ là hình vuông cạnh $a$, $SA\\perp(ABCD)$ và $SA=a\\sqrt2$.",
+  "options": [
+   "$BC\\perp(SAB)$.",
+   "$BD\\perp SC$.",
+   "Góc giữa đường thẳng $SC$ và mặt phẳng $(ABCD)$ bằng $60^\\circ$.",
+   "Thể tích khối chóp $S.ABCD$ bằng $\\dfrac{a^3\\sqrt2}{3}$."
+  ],
+  "answer": [
+   true,
+   true,
+   false,
+   true
+  ],
+  "solution": "- $BC\\perp AB$ và $BC\\perp SA$ nên $BC\\perp(SAB)$: **đúng**.\n- $BD\\perp AC$ và $BD\\perp SA$ nên $BD\\perp(SAC)$, suy ra $BD\\perp SC$: **đúng**.\n- Góc cần tìm là $\\widehat{SCA}$, $\\tan\\widehat{SCA}=\\dfrac{SA}{AC}=\\dfrac{a\\sqrt2}{a\\sqrt2}=1$ nên góc bằng $45^\\circ$: **sai**.\n- $V=\\dfrac13\\cdot a^2\\cdot a\\sqrt2=\\dfrac{a^3\\sqrt2}{3}$: **đúng**."
+ },
+ {
+  "grade": 11,
+  "topic": "Quy tắc tính xác suất",
+  "level": "TH",
+  "kind": "short",
+  "stem": "Hai xạ thủ bắn độc lập vào một mục tiêu với xác suất trúng lần lượt là $0{,}8$ và $0{,}7$. Tính xác suất để mục tiêu bị trúng ít nhất một phát.",
+  "options": [],
+  "answer": "0,94",
+  "solution": "Xác suất cả hai cùng trượt là $0{,}2\\cdot0{,}3=0{,}06$. Xác suất có ít nhất một người bắn trúng là $1-0{,}06=0{,}94$."
+ },
+ {
+  "grade": 11,
+  "topic": "Đạo hàm",
+  "level": "TH",
+  "kind": "mcq",
+  "stem": "Đạo hàm của hàm số $y=x^3-2x^2+5$ là",
+  "options": [
+   "$y'=3x^2-4x+5$",
+   "$y'=3x^2-2x$",
+   "$y'=x^2-4x$",
+   "$y'=3x^2-4x$"
+  ],
+  "answer": 3,
+  "solution": "Dùng $(x^n)'=nx^{n-1}$ và đạo hàm của hằng số bằng $0$: $y'=3x^2-4x$."
+ },
+ {
+  "grade": 11,
+  "topic": "Đạo hàm",
+  "level": "VD",
+  "kind": "short",
+  "stem": "Một vật chuyển động thẳng có phương trình $s(t)=t^3-3t^2+4t$, trong đó $t$ tính bằng giây và $s$ tính bằng mét. Tính vận tốc tức thời (m/s) của vật tại thời điểm $t=3$.",
+  "options": [],
+  "answer": "13",
+  "solution": "$v(t)=s'(t)=3t^2-6t+4$. Tại $t=3$: $v(3)=27-18+4=13$ (m/s)."
+ },
+ {
+  "grade": 12,
+  "topic": "Ứng dụng đạo hàm và khảo sát hàm số",
+  "level": "NB",
+  "kind": "mcq",
+  "stem": "Hàm số $y=x^3-3x$ nghịch biến trên khoảng nào?",
+  "options": [
+   "$(-\\infty;-1)$",
+   "$(-1;1)$",
+   "$(1;+\\infty)$",
+   "$(-3;3)$"
+  ],
+  "answer": 1,
+  "solution": "$y'=3x^2-3=3(x-1)(x+1)$. $y'<0$ khi $-1<x<1$ nên hàm số nghịch biến trên $(-1;1)$."
+ },
+ {
+  "grade": 12,
+  "topic": "Ứng dụng đạo hàm và khảo sát hàm số",
+  "level": "TH",
+  "kind": "mcq",
+  "stem": "Tiệm cận ngang của đồ thị hàm số $y=\\dfrac{2x+1}{x-3}$ là đường thẳng",
+  "options": [
+   "$y=2$",
+   "$x=3$",
+   "$y=-\\dfrac13$",
+   "$x=2$"
+  ],
+  "answer": 0,
+  "solution": "$\\lim\\limits_{x\\to\\pm\\infty}\\dfrac{2x+1}{x-3}=2$ nên tiệm cận ngang là $y=2$. Đường $x=3$ là tiệm cận đứng."
+ },
+ {
+  "grade": 12,
+  "topic": "Ứng dụng đạo hàm và khảo sát hàm số",
+  "level": "VD",
+  "kind": "short",
+  "stem": "Từ một tấm bìa hình vuông cạnh $12$ cm, người ta cắt ở bốn góc bốn hình vuông bằng nhau rồi gấp lại thành hộp không nắp. Tính thể tích lớn nhất (cm³) của chiếc hộp.",
+  "options": [],
+  "answer": "128",
+  "solution": "Gọi $x$ là cạnh hình vuông cắt bỏ, $0<x<6$. Thể tích $V(x)=x(12-2x)^2$.\n\n$V'(x)=(12-2x)^2-4x(12-2x)=(12-2x)(12-6x)$. Trên $(0;6)$, $V'(x)=0\\Leftrightarrow x=2$, và $V'$ đổi dấu từ dương sang âm tại đó.\n\nVậy thể tích lớn nhất là $V(2)=2\\cdot8^2=128$ (cm³)."
+ },
+ {
+  "grade": 12,
+  "topic": "Ứng dụng đạo hàm và khảo sát hàm số",
+  "level": "TH",
+  "kind": "tf",
+  "stem": "Cho hàm số $f(x)=x^3-3x^2+2$.",
+  "options": [
+   "$f'(x)=3x^2-6x$.",
+   "Hàm số đạt cực đại tại $x=2$.",
+   "Giá trị cực tiểu của hàm số bằng $-2$.",
+   "Phương trình $f(x)=1$ có đúng ba nghiệm phân biệt."
+  ],
+  "answer": [
+   true,
+   false,
+   true,
+   true
+  ],
+  "solution": "- $f'(x)=3x^2-6x$: **đúng**.\n- $f'(x)=0$ khi $x=0$ hoặc $x=2$. $f'$ đổi dấu từ âm sang dương tại $x=2$ nên đó là điểm cực tiểu: **sai**.\n- $f(2)=8-12+2=-2$: **đúng**.\n- Giá trị cực đại $f(0)=2$, cực tiểu $f(2)=-2$. Vì $-2<1<2$ nên phương trình có ba nghiệm phân biệt: **đúng**."
+ },
+ {
+  "grade": 12,
+  "topic": "Vectơ trong không gian",
+  "level": "TH",
+  "kind": "short",
+  "stem": "Trong không gian $Oxyz$, cho $\\vec a=(1;2;-1)$ và $\\vec b=(3;-1;4)$. Tính tích vô hướng $\\vec a\\cdot\\vec b$.",
+  "options": [],
+  "answer": "-3",
+  "solution": "$\\vec a\\cdot\\vec b=1\\cdot3+2\\cdot(-1)+(-1)\\cdot4=3-2-4=-3$."
+ },
+ {
+  "grade": 12,
+  "topic": "Mức độ phân tán của mẫu số liệu ghép nhóm",
+  "level": "TH",
+  "kind": "short",
+  "stem": "Chiều cao của một nhóm học sinh được ghép thành các nhóm $[150;155)$, $[155;160)$, $[160;165)$, $[165;170)$ (đơn vị cm), nhóm nào cũng có học sinh. Tính khoảng biến thiên của mẫu số liệu ghép nhóm.",
+  "options": [],
+  "answer": "20",
+  "solution": "Khoảng biến thiên của mẫu ghép nhóm là hiệu giữa đầu mút phải của nhóm cuối và đầu mút trái của nhóm đầu: $170-150=20$ (cm)."
+ },
+ {
+  "grade": 12,
+  "topic": "Nguyên hàm và tích phân",
+  "level": "NB",
+  "kind": "mcq",
+  "stem": "Họ nguyên hàm của hàm số $f(x)=2x+\\cos x$ là",
+  "options": [
+   "$x^2-\\sin x+C$",
+   "$2-\\sin x+C$",
+   "$x^2+\\sin x+C$",
+   "$2x^2+\\sin x+C$"
+  ],
+  "answer": 2,
+  "solution": "$\\displaystyle\\int 2x\\,dx=x^2+C$ và $\\displaystyle\\int\\cos x\\,dx=\\sin x+C$, nên họ nguyên hàm là $x^2+\\sin x+C$."
+ },
+ {
+  "grade": 12,
+  "topic": "Nguyên hàm và tích phân",
+  "level": "VD",
+  "kind": "short",
+  "stem": "Tính diện tích hình phẳng giới hạn bởi parabol $y=6x-x^2$ và trục hoành.",
+  "options": [],
+  "answer": "36",
+  "solution": "Hoành độ giao điểm: $6x-x^2=0\\Leftrightarrow x=0$ hoặc $x=6$. Trên $[0;6]$ hàm số không âm nên\n\n$$S=\\int_0^6(6x-x^2)\\,dx=\\left(3x^2-\\dfrac{x^3}{3}\\right)\\Big|_0^6=108-72=36.$$"
+ },
+ {
+  "grade": 12,
+  "topic": "Tọa độ trong không gian",
+  "level": "TH",
+  "kind": "mcq",
+  "stem": "Trong không gian $Oxyz$, mặt cầu $(S):(x-1)^2+(y+2)^2+z^2=9$ có tâm $I$ và bán kính $R$ là",
+  "options": [
+   "$I(1;-2;0),\\ R=3$",
+   "$I(-1;2;0),\\ R=3$",
+   "$I(1;-2;0),\\ R=9$",
+   "$I(-1;2;0),\\ R=9$"
+  ],
+  "answer": 0,
+  "solution": "Mặt cầu $(x-a)^2+(y-b)^2+(z-c)^2=R^2$ có tâm $(a;b;c)$. Ở đây $a=1$, $b=-2$, $c=0$ và $R=\\sqrt9=3$."
+ },
+ {
+  "grade": 12,
+  "topic": "Tọa độ trong không gian",
+  "level": "VD",
+  "kind": "tf",
+  "stem": "Trong không gian $Oxyz$, cho mặt phẳng $(P):2x-y+2z-3=0$ và điểm $A(1;1;4)$.",
+  "options": [
+   "$(P)$ có một vectơ pháp tuyến là $\\vec n=(2;-1;2)$.",
+   "Điểm $A$ thuộc $(P)$.",
+   "Khoảng cách từ $A$ đến $(P)$ bằng $2$.",
+   "Đường thẳng qua $A$ vuông góc với $(P)$ có một vectơ chỉ phương là $(2;1;2)$."
+  ],
+  "answer": [
+   true,
+   false,
+   true,
+   false
+  ],
+  "solution": "- Hệ số của $x$, $y$, $z$ cho $\\vec n=(2;-1;2)$: **đúng**.\n- $2\\cdot1-1+2\\cdot4-3=6\\ne0$ nên $A\\notin(P)$: **sai**.\n- $d=\\dfrac{|6|}{\\sqrt{4+1+4}}=2$: **đúng**.\n- Vectơ chỉ phương phải cùng phương với $\\vec n=(2;-1;2)$, mà $(2;1;2)$ không cùng phương: **sai**."
+ },
+ {
+  "grade": 12,
+  "topic": "Xác suất có điều kiện",
+  "level": "VD",
+  "kind": "short",
+  "stem": "Một nhà máy có hai dây chuyền: dây chuyền I làm $60\\%$ số sản phẩm với tỉ lệ lỗi $2\\%$, dây chuyền II làm $40\\%$ với tỉ lệ lỗi $3\\%$. Chọn ngẫu nhiên một sản phẩm thì thấy bị lỗi. Tính xác suất sản phẩm đó do dây chuyền I làm ra.",
+  "options": [],
+  "answer": "0,5",
+  "solution": "Xác suất sản phẩm lỗi: $P(L)=0{,}6\\cdot0{,}02+0{,}4\\cdot0{,}03=0{,}012+0{,}012=0{,}024$.\n\nTheo công thức Bayes: $P(I\\mid L)=\\dfrac{0{,}6\\cdot0{,}02}{0{,}024}=0{,}5$."
+ }
+]
