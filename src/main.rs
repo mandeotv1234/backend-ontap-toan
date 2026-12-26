@@ -131,6 +131,7 @@ fn router(app: App) -> Router {
         .route("/me/password", put(auth::change_password))
         .route("/admin/users", get(admin::users).post(admin::create_user))
         .route("/admin/users/{id}", put(admin::edit_user))
+        .route("/admin/users/{id}/decision", post(admin::decide))
         .route("/admin/classes", get(admin::classes))
         .route("/admin/classes/{id}", put(admin::set_class_teacher))
         .route("/admin/overview", get(admin::overview))

@@ -55,7 +55,7 @@ impl FromRequestParts<App> for User {
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Res<Self> {
         let expired = || AppError(StatusCode::UNAUTHORIZED, "Vui lòng đăng nhập".into());
         let token = session_token(&parts.headers).ok_or_else(expired)?;
-        let user: User = sqlx::query_as("select u.id, email, name, role, work_grade(u) grade, coalesce(last_seen_at < now() - interval '1 minute', true) stale from sessions s join users u on u.id = s.user_id where token_hash = $1 and expires_at > now() and active")
+        let user: User = sqlx::query_as("select u.id, email, name, role, work_grade(u) grade, coalesce(last_seen_at < now() - interval '1 minute', true) stale from sessions s join users u on u.id = s.user_id where token_hash = $1 and expires_at > now() and active and not pending")
             .bind(digest(&token)).fetch_optional(&app.db).await?.ok_or_else(expired)?;
         if user.stale {
             let (db, id) = (app.db.clone(), user.id);
@@ -161,6 +161,7 @@ pub async fn insert_user(
     password: String,
     role: &str,
     grade: Option<i32>,
+    pending: bool,
 ) -> Res<User> {
     let (email, name) = check_identity(email, name)?;
     check_password_rule(&password)?;
@@ -168,8 +169,8 @@ pub async fn insert_user(
         return Err(bad("Khối lớp phải là 10, 11 hoặc 12"));
     }
     let hash = hash_password(app, password).await?;
-    sqlx::query_as("insert into users (email, name, password_hash, role, grade) values ($1,$2,$3,$4,$5) on conflict (email) do nothing returning id, email, name, role, grade")
-        .bind(email).bind(name).bind(hash).bind(role).bind(grade).fetch_optional(&app.db).await?
+    sqlx::query_as("insert into users (email, name, password_hash, role, grade, pending) values ($1,$2,$3,$4,$5,$6) on conflict (email) do nothing returning id, email, name, role, grade")
+        .bind(email).bind(name).bind(hash).bind(role).bind(grade).bind(pending).fetch_optional(&app.db).await?
         .ok_or_else(|| conflict("Email này đã được đăng ký"))
 }
 
@@ -200,10 +201,16 @@ pub struct Register {
     name: String,
     password: String,
     grade: Option<i32>,
+    #[serde(default)]
+    role: String,
 }
-/// Tự đăng ký luôn là học sinh; chỉ quản trị viên cấp được quyền giáo viên.
+/// Học sinh đăng ký xong là vào học. Giáo viên chỉ gửi yêu cầu, chưa có phiên đăng nhập cho tới khi quản trị viên duyệt.
 pub async fn register(State(app): State<App>, Json(b): Json<Register>) -> Res<Response> {
-    let user = insert_user(&app, &b.email, &b.name, b.password, "student", b.grade).await?;
+    if b.role == "teacher" {
+        insert_user(&app, &b.email, &b.name, b.password, "teacher", b.grade, true).await?;
+        return Ok(Json(json!({ "pending": true })).into_response());
+    }
+    let user = insert_user(&app, &b.email, &b.name, b.password, "student", b.grade, false).await?;
     open_session(&app, user).await
 }
 
@@ -225,15 +232,15 @@ pub async fn login(State(app): State<App>, Json(b): Json<Login>) -> Res<Response
             ));
         }
     }
-    let row: Option<(Uuid, String)> =
-        sqlx::query_as("select id, password_hash from users where email = $1 and active")
+    let row: Option<(Uuid, String, bool)> =
+        sqlx::query_as("select id, password_hash, pending from users where email = $1 and active")
             .bind(&email)
             .fetch_optional(&app.db)
             .await?;
     // Vẫn băm khi email không tồn tại để thời gian phản hồi không làm lộ email nào có tài khoản.
-    let (id, hash) = row
-        .map(|(i, h)| (Some(i), h))
-        .unwrap_or((None, app.dummy_hash.clone()));
+    let (id, hash, pending) = row
+        .map(|(i, h, p)| (Some(i), h, p))
+        .unwrap_or((None, app.dummy_hash.clone(), false));
     let ok = verify_password(&app, b.password, hash).await;
     let Some(id) = id.filter(|_| ok) else {
         app.login_fails
@@ -248,6 +255,10 @@ pub async fn login(State(app): State<App>, Json(b): Json<Login>) -> Res<Response
         ));
     };
     app.login_fails.lock().unwrap().remove(&email);
+    // Chỉ báo khi đã đúng mật khẩu, để người lạ không dò được ai đang chờ duyệt.
+    if pending {
+        return Err(forbidden("Tài khoản giáo viên đang chờ quản trị viên duyệt, duyệt xong là đăng nhập được"));
+    }
     let user = sqlx::query_as("select id, email, name, role, work_grade(u) grade from users u where id = $1")
         .bind(id)
         .fetch_one(&app.db)
@@ -335,7 +346,7 @@ pub async fn bootstrap_admin(app: &App) -> Res<Option<Uuid>> {
                 .await?;
         if !exists {
             let name = var("ADMIN_NAME").unwrap_or("Quản trị viên".into());
-            insert_user(app, &email, &name, password, "admin", None).await?;
+            insert_user(app, &email, &name, password, "admin", None, false).await?;
         }
     }
     first_admin(&app.db).await

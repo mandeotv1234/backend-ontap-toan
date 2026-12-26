@@ -27,14 +27,14 @@ pub struct Search {
 pub async fn users(State(app): State<App>, _: Admin, Query(s): Query<Search>) -> JsonRes {
     Ok(Json(row!(
         &app.db,
-        "with f as (select u.*, work_grade(u) at_grade from users u where strpos(email || ' ' || lower(name), lower($1)) > 0 and ($2 = '' or role = $2)
+        "with f as (select u.*, case when pending then grade else work_grade(u) end at_grade from users u where strpos(email || ' ' || lower(name), lower($1)) > 0 and ($2 = '' or role = $2)
             and case $3 when 'online' then last_seen_at > now() - interval '5 minutes' when 'doing' then exists (select 1 from live_attempts l where l.student_id = u.id)
-                when 'new' then created_at > now() - interval '7 days' when 'locked' then not active else true end)
+                when 'new' then created_at > now() - interval '7 days' when 'locked' then not active when 'pending' then pending else true end)
         select (select count(*) from f) total, (select coalesce(json_agg(t), '[]') from (
-            select id, email, name, role, at_grade grade, active, created_at, last_seen_at, coalesce(last_seen_at > now() - interval '5 minutes', false) online, x.attempts, x.average,
+            select id, email, name, role, at_grade grade, active, pending, created_at, last_seen_at, coalesce(last_seen_at > now() - interval '5 minutes', false) online, x.attempts, x.average,
                 (select e.title from live_attempts l join exams e on e.id = l.exam_id where l.student_id = f.id order by (l.assignment_id is null), l.active_at desc limit 1) doing
             from f, lateral (select count(*) attempts, round(avg(score)::numeric, 2)::float8 average from attempts where student_id = f.id and submitted_at is not null) x
-            order by created_at desc, id limit 20 offset $4) t) items",
+            order by pending desc, created_at desc, id limit 20 offset $4) t) items",
         s.q.trim(),
         s.role,
         s.show,
@@ -53,7 +53,7 @@ pub async fn create_user(State(app): State<App>, _: Admin, Json(b): Json<NewUser
         return Err(bad("Vai trò không hợp lệ"));
     }
     Ok(Json(json!(
-        insert_user(&app, &b.email, &b.name, b.password, &b.role, None).await?
+        insert_user(&app, &b.email, &b.name, b.password, &b.role, None, false).await?
     )))
 }
 #[derive(Deserialize)]
@@ -77,7 +77,7 @@ pub async fn edit_user(
     if let Some(p) = &b.password {
         check_password_rule(p)?;
     }
-    let done = sqlx::query("update users set role = $2, active = $3 where id = $1")
+    let done = sqlx::query("update users set role = $2, active = $3, pending = pending and $2 = 'teacher' where id = $1")
         .bind(id)
         .bind(b.role)
         .bind(b.active)
@@ -93,9 +93,30 @@ pub async fn edit_user(
     }
     Ok(Json(json!({})))
 }
+#[derive(Deserialize)]
+pub struct Decision {
+    approve: bool,
+    class_id: Option<Uuid>,
+}
+/// Duyệt thì vào dạy được ngay, có thể giao luôn một lớp. Từ chối thì xóa yêu cầu, người đó đăng ký lại được.
+pub async fn decide(State(app): State<App>, _: Admin, Path(id): Path<Uuid>, Json(b): Json<Decision>) -> JsonRes {
+    let mut db = app.db.begin().await?;
+    let sql = if b.approve { "update users set pending = false, grade = null where id = $1 and pending" } else { "delete from users where id = $1 and pending" };
+    if sqlx::query(sql).bind(id).execute(&mut *db).await?.rows_affected() == 0 {
+        return Err(conflict("Yêu cầu này đã được xử lý"));
+    }
+    if let Some(class) = b.class_id.filter(|_| b.approve) {
+        let done = sqlx::query("update classes set teacher_id = $2 where id = $1 and not archived").bind(class).bind(id).execute(&mut *db).await?;
+        if done.rows_affected() == 0 {
+            return Err(not_found());
+        }
+    }
+    db.commit().await?;
+    Ok(Json(json!({})))
+}
 pub async fn classes(State(app): State<App>, _: Admin) -> JsonRes {
     let classes = rows!(&app.db, "select id, name, grade, teacher_id from classes where not archived order by grade, name");
-    let teachers = rows!(&app.db, "select id, name, email from users where role <> 'student' and active order by role desc, name");
+    let teachers = rows!(&app.db, "select id, name, email from users where role <> 'student' and active and not pending order by role desc, name");
     Ok(Json(json!({ "classes": classes, "teachers": teachers })))
 }
 #[derive(Deserialize)]
@@ -105,7 +126,7 @@ pub struct ClassTeacher {
 /// Mỗi giáo viên chỉ phụ trách một lớp: chọn người đang dạy lớp khác thì hai lớp đổi giáo viên cho nhau.
 pub async fn set_class_teacher(State(app): State<App>, _: Admin, Path(id): Path<Uuid>, Json(b): Json<ClassTeacher>) -> JsonRes {
     if let Some(t) = b.teacher_id {
-        let ok: bool = sqlx::query_scalar("select exists(select 1 from users where id = $1 and role <> 'student' and active)").bind(t).fetch_one(&app.db).await?;
+        let ok: bool = sqlx::query_scalar("select exists(select 1 from users where id = $1 and role <> 'student' and active and not pending)").bind(t).fetch_one(&app.db).await?;
         if !ok {
             return Err(bad("Tài khoản này không phải giáo viên"));
         }
@@ -118,7 +139,7 @@ pub async fn overview(State(app): State<App>, _: Admin) -> JsonRes {
     finalize_overdue(&app).await?;
     let mut o = row!(
         &app.db,
-        "select (select count(*) from users where role = 'student') students, (select count(*) from users where role = 'teacher') teachers,
+        "select (select count(*) from users where role = 'student') students, (select count(*) from users where role = 'teacher' and not pending) teachers, (select count(*) from users where pending) pending,
         (select count(*) from users where role = 'student' and created_at > now() - interval '7 days') new_week,
         (select count(*) from users where role = 'student' and created_at between now() - interval '14 days' and now() - interval '7 days') new_before,
         (select count(*) from users where last_seen_at > now() - interval '5 minutes') online,
