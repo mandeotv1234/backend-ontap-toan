@@ -74,7 +74,7 @@ async fn touch(app: &App, exam: Uuid) -> Res<()> {
 }
 
 pub async fn list(State(app): State<App>, Teacher(t): Teacher) -> JsonRes {
-    Ok(Json(rows!(&app.db, "select e.id, title, grade, duration_min, status, updated_at,
+    Ok(Json(rows!(&app.db, "select e.id, title, grade, category, duration_min, status, updated_at,
         (select count(*) from exam_questions where exam_id = e.id) questions, (select count(*) from exam_questions where exam_id = e.id and review_flag is not null) flags,
         (select count(*) from attempts where exam_id = e.id and submitted_at is not null) attempts
         from exams e where owner_id = $1 and kind = 'exam' order by updated_at desc", t.id)))
@@ -86,6 +86,8 @@ pub struct ExamIn {
     description: String,
     grade: i32,
     duration_min: Option<i32>,
+    /// hk1, hk2, tn hoặc bỏ trống
+    category: Option<String>,
 }
 fn check_exam(b: &ExamIn) -> Res<()> {
     if b.title.trim().is_empty() || b.title.chars().count() > 200 {
@@ -97,18 +99,21 @@ fn check_exam(b: &ExamIn) -> Res<()> {
     if b.duration_min.is_some_and(|d| !(1..=300).contains(&d)) {
         return Err(bad("Thời gian làm bài phải từ 1 đến 300 phút"));
     }
+    if b.category.as_deref().is_some_and(|c| !["hk1", "hk2", "tn"].contains(&c)) {
+        return Err(bad("Nhóm đề không hợp lệ"));
+    }
     Ok(())
 }
 pub async fn create(State(app): State<App>, Teacher(t): Teacher, Json(b): Json<ExamIn>) -> JsonRes {
     check_exam(&b)?;
     t.check_grade(b.grade)?;
-    let id: Uuid = sqlx::query_scalar("insert into exams (owner_id, title, description, grade, duration_min) values ($1,$2,$3,$4,$5) returning id")
-        .bind(t.id).bind(b.title.trim()).bind(b.description).bind(b.grade).bind(b.duration_min).fetch_one(&app.db).await?;
+    let id: Uuid = sqlx::query_scalar("insert into exams (owner_id, title, description, grade, duration_min, category) values ($1,$2,$3,$4,$5,$6) returning id")
+        .bind(t.id).bind(b.title.trim()).bind(b.description).bind(b.grade).bind(b.duration_min).bind(b.category).fetch_one(&app.db).await?;
     Ok(Json(json!({ "id": id })))
 }
 pub async fn info(State(app): State<App>, Teacher(t): Teacher, Path(id): Path<Uuid>) -> JsonRes {
     owns_exam(&app, id, t.id).await?;
-    let mut o = row!(&app.db, "select id, title, description, grade, duration_min, status, updated_at, (select count(*) from attempts where exam_id = $1) attempts from exams where id = $1", id);
+    let mut o = row!(&app.db, "select id, title, description, grade, category, duration_min, status, updated_at, (select count(*) from attempts where exam_id = $1) attempts from exams where id = $1", id);
     o["questions"] = rows!(&app.db, "select id, position, kind, topic, level, stem, options, answer, solution, points, review_flag from exam_questions where exam_id = $1 order by position", id);
     o["assignments"] = rows!(&app.db, "select s.id, c.id class_id, c.name class_name, s.opens_at, s.closes_at, s.max_attempts, s.shuffle, s.show_answers,
         (select count(distinct student_id) from attempts where assignment_id = s.id and submitted_at is not null) submitted, (select count(*) from class_members where class_id = c.id) students
@@ -119,8 +124,8 @@ pub async fn update(State(app): State<App>, Teacher(t): Teacher, Path(id): Path<
     check_exam(&b)?;
     t.check_grade(b.grade)?;
     owns_exam(&app, id, t.id).await?;
-    sqlx::query("update exams set title=$2, description=$3, grade=$4, duration_min=$5, updated_at=now() where id=$1")
-        .bind(id).bind(b.title.trim()).bind(b.description).bind(b.grade).bind(b.duration_min).execute(&app.db).await?;
+    sqlx::query("update exams set title=$2, description=$3, grade=$4, duration_min=$5, category=$6, updated_at=now() where id=$1")
+        .bind(id).bind(b.title.trim()).bind(b.description).bind(b.grade).bind(b.duration_min).bind(b.category).execute(&app.db).await?;
     Ok(Json(json!({})))
 }
 pub async fn delete(State(app): State<App>, Teacher(t): Teacher, Path(id): Path<Uuid>) -> JsonRes {
@@ -133,7 +138,7 @@ pub async fn duplicate(State(app): State<App>, Teacher(t): Teacher, Path(id): Pa
     let grade: i32 = sqlx::query_scalar("select grade from exams where id = $1").bind(id).fetch_one(&app.db).await?;
     t.check_grade(grade)?;
     let mut tx = app.db.begin().await?;
-    let copy: Uuid = sqlx::query_scalar("insert into exams (owner_id, title, description, grade, duration_min) select owner_id, left(title, 188) || ' (bản sao)', description, grade, duration_min from exams where id=$1 returning id")
+    let copy: Uuid = sqlx::query_scalar("insert into exams (owner_id, title, description, grade, duration_min, category) select owner_id, left(title, 188) || ' (bản sao)', description, grade, duration_min, category from exams where id=$1 returning id")
         .bind(id).fetch_one(&mut *tx).await?;
     sqlx::query("insert into exam_questions (exam_id, position, kind, topic, level, stem, options, answer, solution, points, review_flag)
         select $2, position, kind, topic, level, stem, options, answer, solution, points, review_flag from exam_questions where exam_id = $1")

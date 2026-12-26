@@ -36,12 +36,13 @@ struct Slot {
 
 pub async fn assignments(State(app): State<App>, Student(s): Student) -> JsonRes {
     finalize_overdue(&app).await?;
-    Ok(Json(rows!(&app.db, "select s.id, e.title, e.grade, e.duration_min, c.id class_id, c.name class_name, u.name teacher, s.opens_at, s.closes_at, s.max_attempts, s.show_answers,
-        (select count(*) from exam_questions where exam_id = e.id) questions, x.used, x.best, x.open_id, x.last_id, p.practiced, p.practice_id
+    Ok(Json(rows!(&app.db, "select s.id, e.title, e.grade, e.category, e.duration_min, c.id class_id, c.name class_name, u.name teacher, s.opens_at, s.closes_at, s.max_attempts, s.show_answers,
+        (select count(*) from exam_questions where exam_id = e.id) questions, x.used, x.best, x.open_id, p.practiced, p.practice_id, h.done, h.last_id
         from classes c join assignments s on s.class_id = c.id left join users u on u.id = c.teacher_id join exams e on e.id = s.exam_id
-        left join lateral (select count(*) used, max(score) best, (array_agg(id) filter (where submitted_at is null))[1] open_id, (array_agg(id order by submitted_at desc) filter (where submitted_at is not null))[1] last_id
+        left join lateral (select count(*) used, max(score) best, (array_agg(id) filter (where submitted_at is null))[1] open_id
             from attempts where assignment_id = s.id and student_id = $1) x on true
         left join lateral (select count(submitted_at) practiced, (array_agg(id) filter (where submitted_at is null))[1] practice_id from attempts where practice_of = s.id and student_id = $1) p on true
+        left join lateral (select count(*) done, (array_agg(id order by submitted_at desc))[1] last_id from attempts where s.id in (assignment_id, practice_of) and student_id = $1 and submitted_at is not null) h on true
         where not c.archived order by s.closes_at nulls last, s.created_at desc", s.id)))
 }
 pub async fn history(State(app): State<App>, Student(s): Student) -> JsonRes {
@@ -146,11 +147,15 @@ async fn create(app: &App, exam: Uuid, mode: Mode, student: Uuid, shuffle: bool,
     Ok(Json(json!({ "id": id })))
 }
 
-/// `answers` quyết định có kèm đáp án và lời giải hay không.
-async fn render(app: &App, id: Uuid, answers: bool) -> Res<Value> {
+/// `answers` quyết định có kèm đáp án và lời giải hay không. Giáo viên chỉ xem các lần thi, không xem lần luyện của học sinh.
+async fn render(app: &App, id: Uuid, answers: bool, teacher: bool) -> Res<Value> {
     let mut o = row!(&app.db, "select a.id, a.exam_id, a.assignment_id, a.practice_of, e.title, e.kind, a.started_at, a.deadline_at, a.submitted_at, a.score, a.tab_leaves, u.name student, now() server_now,
         s.show_answers, s.closes_at from attempts a join exams e on e.id = a.exam_id join users u on u.id = a.student_id left join assignments s on s.id = coalesce(a.assignment_id, a.practice_of) where a.id = $1", id);
     o["reviewable"] = json!(answers);
+    // Mọi lần đã nộp của cùng một bài, cũ trước mới sau.
+    o["tries"] = rows!(&app.db, "select b.id, b.score, b.submitted_at, b.assignment_id is null practice from attempts a join attempts b on b.student_id = a.student_id and b.exam_id = a.exam_id
+        and coalesce(b.assignment_id, b.practice_of) is not distinct from coalesce(a.assignment_id, a.practice_of)
+        where a.id = $1 and b.submitted_at is not null and (not $2 or b.assignment_id is not null) order by b.submitted_at", id, teacher);
     if !answers && !o["submitted_at"].is_null() {
         return Ok(o);
     }
@@ -188,7 +193,7 @@ pub async fn view(State(app): State<App>, Student(s): Student, Path(id): Path<Uu
     finalize_overdue(&app).await?;
     let reviewable: Option<bool> = sqlx::query_scalar("select attempt_reviewable(a) from attempts a where id = $1 and student_id = $2")
         .bind(id).bind(s.id).fetch_optional(&app.db).await?;
-    Ok(Json(render(&app, id, reviewable.ok_or_else(not_found)?).await?))
+    Ok(Json(render(&app, id, reviewable.ok_or_else(not_found)?, false).await?))
 }
 pub async fn teacher_view(State(app): State<App>, Teacher(t): Teacher, Path(id): Path<Uuid>) -> JsonRes {
     let ok: bool = sqlx::query_scalar("select exists(select 1 from attempts a join assignments s on s.id = a.assignment_id join classes c on c.id = s.class_id where a.id = $1 and c.teacher_id = $2 and a.submitted_at is not null)")
@@ -196,7 +201,7 @@ pub async fn teacher_view(State(app): State<App>, Teacher(t): Teacher, Path(id):
     if !ok {
         return Err(not_found());
     }
-    Ok(Json(render(&app, id, true).await?))
+    Ok(Json(render(&app, id, true, true).await?))
 }
 
 #[derive(Deserialize)]

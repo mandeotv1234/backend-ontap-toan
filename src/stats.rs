@@ -24,6 +24,12 @@ async fn student_stats(app: &App, student: Uuid, teacher: Option<Uuid>) -> Res<V
         where a.student_id = $1 and a.submitted_at is not null and (($2::uuid is null and attempt_reviewable(a)) or exists (select 1 from assignments s join classes c on c.id = s.class_id where s.id = a.assignment_id and c.teacher_id = $2)) group by q.topic order by rate", student, teacher);
     o["levels"] = rows!(&app.db, "select q.level, count(*) total, avg(x.earned / q.points) rate from attempts a join attempt_answers x on x.attempt_id = a.id join exam_questions q on q.id = x.question_id
         where a.student_id = $1 and a.submitted_at is not null and (($2::uuid is null and attempt_reviewable(a)) or exists (select 1 from assignments s join classes c on c.id = s.class_id where s.id = a.assignment_id and c.teacher_id = $2)) group by q.level order by array_position(array['NB','TH','VD','VDC'], q.level)", student, teacher);
+    o["kinds"] = rows!(&app.db, "select q.kind, count(*) total, avg(x.earned / q.points) rate, count(*) filter (where x.correct) correct, count(*) filter (where not x.correct and x.earned > 0) partial, count(*) filter (where x.response is null) blank
+        from attempts a join attempt_answers x on x.attempt_id = a.id join exam_questions q on q.id = x.question_id
+        where a.student_id = $1 and a.submitted_at is not null and (($2::uuid is null and attempt_reviewable(a)) or exists (select 1 from assignments s join classes c on c.id = s.class_id where s.id = a.assignment_id and c.teacher_id = $2)) group by q.kind order by array_position(array['mcq','tf','short'], q.kind)", student, teacher);
+    o["weeks"] = rows!(&app.db, "select w::date monday, count(a.id) attempts from generate_series(date_trunc('week', now() at time zone 'Asia/Ho_Chi_Minh') - interval '7 weeks', date_trunc('week', now() at time zone 'Asia/Ho_Chi_Minh'), interval '1 week') w
+        left join attempts a on a.student_id = $1 and a.submitted_at is not null and date_trunc('week', a.submitted_at at time zone 'Asia/Ho_Chi_Minh') = w
+        and ($2::uuid is null or exists (select 1 from assignments s join classes c on c.id = s.class_id where s.id = a.assignment_id and c.teacher_id = $2)) group by w order by w", student, teacher);
     Ok(o)
 }
 pub async fn mine(State(app): State<App>, Student(s): Student) -> JsonRes {
@@ -60,6 +66,10 @@ pub async fn teacher_home(State(app): State<App>, Teacher(t): Teacher) -> JsonRe
         from assignments s join classes c on c.id = s.class_id join exams e on e.id = s.exam_id where c.teacher_id = $1 order by s.created_at desc limit 8", t.id);
     o["topics"] = rows!(&app.db, "select q.topic, count(*) total, avg(x.earned / q.points) rate from attempt_answers x join exam_questions q on q.id = x.question_id join attempts a on a.id = x.attempt_id
         join assignments s on s.id = a.assignment_id join classes c on c.id = s.class_id where c.teacher_id = $1 and a.submitted_at is not null group by q.topic order by rate limit 6", t.id);
+    // Điểm cao nhất của từng em ở từng bài, 30 ngày qua.
+    o["scores"] = rows!(&app.db, "select max(a.score) score from attempts a join assignments s on s.id = a.assignment_id join classes c on c.id = s.class_id where c.teacher_id = $1 and a.submitted_at > now() - interval '30 days' group by a.student_id, a.assignment_id", t.id);
+    o["weeks"] = rows!(&app.db, "select w::date monday, count(a.id) attempts from generate_series(date_trunc('week', now() at time zone 'Asia/Ho_Chi_Minh') - interval '7 weeks', date_trunc('week', now() at time zone 'Asia/Ho_Chi_Minh'), interval '1 week') w
+        left join (attempts a join assignments s on s.id = a.assignment_id join classes c on c.id = s.class_id and c.teacher_id = $1) on a.submitted_at is not null and date_trunc('week', a.submitted_at at time zone 'Asia/Ho_Chi_Minh') = w group by w order by w", t.id);
     Ok(Json(o))
 }
 

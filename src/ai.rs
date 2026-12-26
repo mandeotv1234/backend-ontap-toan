@@ -567,7 +567,29 @@ const TUTOR: &str = "Bạn là gia sư Toán THPT Việt Nam, đang giúp một 
 - Khi được nhờ cho câu tương tự, ra câu mới cùng dạng, để học sinh tự làm trước rồi mới đưa lời giải nếu họ yêu cầu.
 - Đáp án trong đề do giáo viên duyệt. Nếu bạn giải ra khác, nói rõ chỗ khác và khuyên học sinh hỏi lại giáo viên.
 - Chỉ dùng kiến thức THPT theo Chương trình 2018. Nếu câu hỏi không liên quan tới việc học Toán, nhẹ nhàng đưa về bài.
-- Công thức viết bằng LaTeX trong $...$ hoặc $$...$$. Trả lời gọn, bằng tiếng Việt.";
+- Công thức viết bằng LaTeX trong $...$ hoặc $$...$$. Trả lời gọn, bằng tiếng Việt.
+
+Cuối mỗi câu trả lời luôn thêm đúng phần sau, kể cả khi các lượt trước trong hội thoại không có:
+<<<GOI_Y>>>
+ba dòng, mỗi dòng là một câu mà chính học sinh này có thể muốn nhắn tiếp ngay lúc này
+Các câu đó viết bằng lời học sinh (xưng 'mình'), viết hoa chữ đầu câu, tối đa 12 từ, không dùng LaTeX, không đánh số, bám sát điều vừa trao đổi: hỏi sâu vào bước vừa nêu, trả lời hoặc xin gợi ý cho câu bạn vừa ra, hoặc thử cách khác. Không lặp lại câu học sinh đã hỏi, không viết câu chung chung dùng cho bài nào cũng được.";
+
+const NEXT: &str = "<<<GOI_Y>>>";
+/// Số byte đầu của câu trả lời được phép hiện: dừng trước dấu tách, kể cả khi dấu mới về một phần.
+fn shown(answer: &str) -> usize {
+    answer.find(NEXT).unwrap_or_else(|| {
+        let held = (1..NEXT.len()).rev().find(|&n| answer.ends_with(&NEXT[..n])).unwrap_or(0);
+        answer.len() - held
+    })
+}
+fn suggestions(answer: &str) -> Vec<String> {
+    let Some((_, tail)) = answer.split_once(NEXT) else { return vec![] };
+    tail.lines()
+        .map(|l| l.trim().trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '-' | '*' | '•' | '.' | ')' | ' ')).trim_matches('"').trim().to_owned())
+        .filter(|l| !l.is_empty() && l.chars().count() <= 120)
+        .take(3)
+        .collect()
+}
 
 async fn reviewable_question(app: &App, student: Uuid, attempt: Uuid, question: Uuid) -> Res<Value> {
     Ok(row!(&app.db, "select q.kind, q.topic, q.level, q.stem, q.options, q.answer, q.solution, x.response, e.grade from attempts a join exam_questions q on q.exam_id = a.exam_id join exams e on e.id = a.exam_id
@@ -575,7 +597,7 @@ async fn reviewable_question(app: &App, student: Uuid, attempt: Uuid, question: 
 }
 pub async fn chat_history(State(app): State<App>, Student(s): Student, Path((attempt, question)): Path<(Uuid, Uuid)>) -> JsonRes {
     reviewable_question(&app, s.id, attempt, question).await?;
-    Ok(Json(rows!(&app.db, "select id, role, content from ai_messages where attempt_id = $1 and question_id = $2 order by id", attempt, question)))
+    Ok(Json(rows!(&app.db, "select id, role, content, suggestions from ai_messages where attempt_id = $1 and question_id = $2 order by id", attempt, question)))
 }
 #[derive(Deserialize)]
 pub struct ChatIn {
@@ -628,11 +650,16 @@ pub async fn chat(State(app): State<App>, Student(s): Student, Path((attempt, qu
             }
         };
         let mut answer = String::new();
+        let mut sent = 0;
         loop {
             match stream.try_next().await {
                 Ok(Some(event)) => if let Some(t) = event.text_delta() {
                     answer.push_str(t);
-                    yield send(json!({ "text": t }));
+                    let end = shown(&answer);
+                    if end > sent {
+                        yield send(json!({ "text": &answer[sent..end] }));
+                        sent = end;
+                    }
                 },
                 Ok(None) => break,
                 Err(e) => {
@@ -646,13 +673,20 @@ pub async fn chat(State(app): State<App>, Student(s): Student, Path((attempt, qu
         if let Ok(m) = stream.final_message().await {
             record(&app, s.id, "chat", m.usage.input_tokens, m.usage.output_tokens).await;
         }
-        if answer.trim().is_empty() {
+        let next = suggestions(&answer);
+        // Hết câu trả lời mà không thấy dấu tách thì phần đang giữ lại là nội dung thật.
+        let end = answer.find(NEXT).unwrap_or(answer.len());
+        if end > sent {
+            yield send(json!({ "text": &answer[sent..end] }));
+        }
+        let answer = answer[..end].trim_end();
+        if answer.is_empty() {
             refund(&app, s.id, "chat").await;
             yield send(json!({ "error": "AI chưa trả lời được câu này, hãy hỏi theo cách khác" }));
             return;
         }
-        let saved = sqlx::query("insert into ai_messages (attempt_id, question_id, role, content) values ($1,$2,'user',$3), ($1,$2,'assistant',$4)")
-            .bind(attempt).bind(question).bind(&message).bind(&answer).execute(&app.db).await;
+        let saved = sqlx::query("insert into ai_messages (attempt_id, question_id, role, content, suggestions) values ($1,$2,'user',$3,'[]'), ($1,$2,'assistant',$4,$5)")
+            .bind(attempt).bind(question).bind(&message).bind(answer).bind(json!(next)).execute(&app.db).await;
         if let Err(e) = saved {
             tracing::error!("save chat: {e}");
         }
@@ -682,6 +716,18 @@ mod tests {
         format!(r#"Đây là đề: ```json
 {{"title":"T","grade":12,"duration_min":15,"questions":[{{"kind":"short","topic":"Đạo hàm","level":"NB","stem":"{stem}","short_answer":"2.5"}}]}}
 ```"#)
+    }
+    #[test]
+    fn follow_ups_are_split_from_the_answer() {
+        let full = "Đạo hàm là $2x$.\n<<<GOI_Y>>>\n- Vì sao là 2x?\n2. Mình thử lại nhé\n\n\"Cho mình gợi ý\"\nthừa";
+        assert_eq!(suggestions(full), ["Vì sao là 2x?", "Mình thử lại nhé", "Cho mình gợi ý"]);
+        // Dù bị cắt ở đâu thì học sinh cũng không thấy dấu tách.
+        for (i, _) in full.char_indices() {
+            let part = &full[..i];
+            assert!(!part[..shown(part)].contains("<<"), "{part}");
+        }
+        assert_eq!(shown("a < b"), 5);
+        assert!(suggestions("không có").is_empty());
     }
     #[test]
     fn pasted_json_with_fences_and_escaped_latex() {
