@@ -94,23 +94,32 @@ async fn verify_password(app: &App, password: String, hash: String) -> bool {
     .unwrap_or(false)
 }
 pub fn check_password_rule(p: &str) -> Res<()> {
-    if (8..=128).contains(&p.chars().count()) {
-        Ok(())
-    } else {
-        Err(bad("Mật khẩu cần từ 8 đến 128 ký tự"))
+    let has = |f: fn(&u8) -> bool| p.as_bytes().iter().any(f);
+    if !(8..=64).contains(&p.chars().count()) {
+        return Err(bad("Mật khẩu cần từ 8 đến 64 ký tự"));
     }
+    // Chữ có dấu tùy bộ gõ mà ra mã khác nhau, dễ khiến người dùng không đăng nhập lại được.
+    if !p.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(bad("Mật khẩu không được có dấu tiếng Việt hoặc khoảng trắng"));
+    }
+    if !(has(u8::is_ascii_uppercase) && has(u8::is_ascii_lowercase) && has(u8::is_ascii_digit) && has(u8::is_ascii_punctuation)) {
+        return Err(bad("Mật khẩu cần có chữ hoa, chữ thường, chữ số và ký tự đặc biệt"));
+    }
+    Ok(())
 }
 pub fn check_identity(email: &str, name: &str) -> Res<(String, String)> {
     let (email, name) = (email.trim().to_lowercase(), name.trim().to_owned());
-    if email.len() > 200
-        || !email
-            .split_once('@')
-            .is_some_and(|(a, b)| !a.is_empty() && b.contains('.'))
-    {
-        return Err(bad("Email không hợp lệ"));
+    if email.chars().count() > 100 {
+        return Err(bad("Email dài tối đa 100 ký tự"));
     }
-    if name.is_empty() || name.chars().count() > 80 {
-        return Err(bad("Họ tên cần từ 1 đến 80 ký tự"));
+    let valid = email.split_once('@').is_some_and(|(user, host)| {
+        !user.is_empty() && !host.contains('@') && host.rsplit_once('.').is_some_and(|(h, tld)| !h.is_empty() && tld.chars().count() >= 2)
+    });
+    if !valid || email.contains(char::is_whitespace) {
+        return Err(bad("Email không đúng dạng, ví dụ: ten@gmail.com"));
+    }
+    if !(2..=50).contains(&name.chars().count()) {
+        return Err(bad("Họ tên cần từ 2 đến 50 ký tự"));
     }
     Ok((email, name))
 }
@@ -306,4 +315,30 @@ async fn first_admin(db: &PgPool) -> Res<Option<Uuid>> {
             .fetch_optional(db)
             .await?,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn password_needs_every_kind_of_character() {
+        assert!(check_password_rule("Toan@2026").is_ok());
+        for p in ["Aa1@", "toan@2026", "TOAN@2026", "Toan@abcd", "Toan12026", "Toan @2026", "Toán@2026"] {
+            assert!(check_password_rule(p).is_err(), "{p}");
+        }
+        assert!(check_password_rule(&"Aa1@".repeat(16)).is_ok());
+        assert!(check_password_rule(&"Aa1@".repeat(17)).is_err());
+    }
+    #[test]
+    fn identity_is_trimmed_and_limited() {
+        assert_eq!(check_identity(" An@Gmail.com ", " Nguyễn An ").ok().unwrap(), ("an@gmail.com".into(), "Nguyễn An".into()));
+        for e in ["an", "an@gmail", "@gmail.com", "an@.com", "an@gmail.c", "a n@gmail.com", "an@@gmail.com"] {
+            assert!(check_identity(e, "Nguyễn An").is_err(), "{e}");
+        }
+        assert!(check_identity(&format!("{}@gmail.com", "a".repeat(91)), "Nguyễn An").is_err());
+        assert!(check_identity("an@gmail.com", "A").is_err());
+        assert!(check_identity("an@gmail.com", &"ă".repeat(50)).is_ok());
+        assert!(check_identity("an@gmail.com", &"ă".repeat(51)).is_err());
+    }
 }

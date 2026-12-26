@@ -24,14 +24,15 @@ const admin = new Client(), t1 = new Client(), t2 = new Client(), s1 = new Clien
 await new Client().get('/me', 401)
 await admin.post('/auth/login', { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD })
 for (const [c, n] of [[t1, 't1'], [t2, 't2']]) {
-  await admin.post('/admin/users', { email: `${n}.${run}@test.vn`, name: `Giáo viên ${n}`, password: 'matkhau123', role: 'teacher' })
-  await c.post('/auth/login', { email: `${n}.${run}@test.vn`, password: 'matkhau123' })
+  await admin.post('/admin/users', { email: `${n}.${run}@test.vn`, name: `Giáo viên ${n}`, password: 'Matkhau@123', role: 'teacher' })
+  await c.post('/auth/login', { email: `${n}.${run}@test.vn`, password: 'Matkhau@123' })
 }
 for (const [c, n] of [[s1, 's1'], [s2, 's2']]) {
-  const u = await c.post('/auth/register', { email: `${n}.${run}@test.vn`, name: `Học sinh ${n}`, password: 'matkhau123', grade: 12, role: 'admin' })
+  const u = await c.post('/auth/register', { email: `${n}.${run}@test.vn`, name: `Học sinh ${n}`, password: 'Matkhau@123', grade: 12, role: 'admin' })
   assert.equal(u.role, 'student')
 }
 await new Client().post('/auth/login', { email: `s1.${run}@test.vn`, password: 'sai-mat-khau' }, 401)
+for (const bad of [{ password: 'matkhau123' }, { email: 'sai-email' }, { name: 'A' }]) await new Client().post('/auth/register', { email: `x.${run}@test.vn`, name: 'Học sinh', password: 'Matkhau@123', grade: 12, ...bad }, 400)
 step('đăng ký, đăng nhập, tự đăng ký không lên được quyền cao hơn')
 
 for (const p of ['/exams', '/bank', '/classes', '/teacher/home', '/admin/users']) await s1.get(p, 403)
@@ -164,7 +165,7 @@ if ((await t1.get('/ai/status')).enabled && process.env.TEST_AI) {
   await s2.post(`/attempts/${att}/questions/${q1}/chat`, { message: 'xem trộm' }, 404)
   step('AI tạo đề, soạn một câu, giải thích')
 }
-await s1.put('/me/password', { current: 'matkhau123', next: 'matkhaumoi1' })
+await s1.put('/me/password', { current: 'Matkhau@123', next: 'Matkhau@moi1' })
 await s1.get('/me')
 await admin.put(`/admin/users/${s1id}`, { role: 'student', active: false })
 await s1.get('/me', 401)
