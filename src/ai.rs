@@ -200,10 +200,36 @@ fn call_error(e: &CallError) -> String {
     }
     .into()
 }
+/// Schema theo mẫu số chung của các nhà cung cấp: trường nào cũng bắt buộc, và lựa chọn cố định viết bằng enum.
+fn schema_of<T: JsonSchema>() -> Value {
+    fn tidy(v: &mut Value) {
+        match v {
+            Value::Array(a) => a.iter_mut().for_each(tidy),
+            Value::Object(o) => {
+                for key in ["oneOf", "anyOf"] {
+                    let fixed: Option<Vec<Value>> = o.get(key).and_then(Value::as_array).and_then(|a| a.iter().map(|x| x.get("const").cloned()).collect());
+                    if let Some(values) = fixed {
+                        o.remove(key);
+                        o.insert("type".into(), json!("string"));
+                        o.insert("enum".into(), json!(values));
+                    }
+                }
+                if let Some(names) = o.get("properties").and_then(Value::as_object).map(|p| p.keys().cloned().collect::<Vec<_>>()) {
+                    o.insert("required".into(), json!(names));
+                }
+                o.values_mut().for_each(tidy);
+            }
+            _ => {}
+        }
+    }
+    let mut schema = JsonOutputFormat::for_type::<T>().schema;
+    tidy(&mut schema);
+    schema
+}
 /// Yêu cầu Claude trả về JSON đúng kiểu T, đồng thời ghi lại lượng token đã dùng.
 async fn ask<T: DeserializeOwned + JsonSchema>(app: &App, user: Uuid, usage_kind: &str, system: String, prompt: String, effort: EffortLevel) -> Result<T, String> {
     if app.claude_code {
-        let schema = json!(JsonOutputFormat::for_type::<T>())["schema"].to_string();
+        let schema = schema_of::<T>().to_string();
         let reply = claude_code::ask(&app.gen_model, &system, &prompt, &schema).await?;
         record(app, user, usage_kind, reply.input_tokens, reply.output_tokens).await;
         return serde_json::from_value(reply.output).map_err(|e| {
@@ -214,7 +240,7 @@ async fn ask<T: DeserializeOwned + JsonSchema>(app: &App, user: Uuid, usage_kind
     let ai = client(app).map_err(|e| e.1)?;
     let params = MessageCreateParams::new(&*app.gen_model, [MessageParam::user(prompt)], 64_000)
         .system(system)
-        .output_config(OutputConfig::new().effort(effort).format(JsonOutputFormat::for_type::<T>()));
+        .output_config(OutputConfig::new().effort(effort).format(JsonOutputFormat::new(schema_of::<T>())));
     let stream = ai.messages().create_stream(params).accumulate().await.map_err(|e| call_error(&e))?;
     let msg = stream.final_message().await.map_err(|e| {
         tracing::error!("claude stream: {e}");
@@ -665,6 +691,27 @@ mod tests {
             let e = parse_pasted(&one(&format!("${latex}$ \\frac"))).ok().unwrap();
             assert_eq!(e.questions[0].stem, format!("${latex}$ \\frac"));
         }
+    }
+    #[test]
+    fn schema_is_accepted_by_strict_providers() {
+        fn check(v: &Value) {
+            match v {
+                Value::Array(a) => a.iter().for_each(check),
+                Value::Object(o) => {
+                    if let Some(p) = o.get("properties").and_then(Value::as_object) {
+                        assert_eq!(o["required"].as_array().unwrap().len(), p.len());
+                        assert_eq!(o["additionalProperties"], json!(false));
+                    }
+                    assert!(!o.contains_key("const") && !o.contains_key("oneOf"), "{v}");
+                    o.values().for_each(check);
+                }
+                _ => {}
+            }
+        }
+        let s = schema_of::<GenExam>();
+        check(&s);
+        check(&schema_of::<SolvedAll>());
+        assert!(s.to_string().contains(r#"["mcq","tf","short"]"#), "{s}");
     }
     #[test]
     fn broken_questions_are_reported_not_imported() {

@@ -12,7 +12,12 @@ services:
     envVars:
       - key: DATABASE_URL
         sync: false
+      # Dùng key Anthropic, hoặc cặp AUTH_TOKEN + BASE_URL của một cổng tương thích
       - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: ANTHROPIC_AUTH_TOKEN
+        sync: false
+      - key: ANTHROPIC_BASE_URL
         sync: false
       - key: ADMIN_EMAIL
         sync: false
@@ -20,9 +25,9 @@ services:
         sync: false
       - key: ADMIN_NAME
         value: Thầy giáo
-      - key: AI_MODEL_GENERATE
-        value: claude-opus-5-6
-      - key: AI_MODEL_CHAT
-        value: claude-haiku-5-5
+      - key: AI_MODEL_GENERATE # để trống thì dùng claude-opus-5-6
+        sync: false
+      - key: AI_MODEL_CHAT # để trống thì dùng claude-haiku-5-5
+        sync: false
       - key: COOKIE_SECURE
         value: "true"

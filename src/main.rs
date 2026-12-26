@@ -58,7 +58,11 @@ fn var(key: &str) -> Option<String> {
 
 #[tokio::main]
 async fn main() {
-    dotenvy::dotenv().ok();
+    // Không có .env là bình thường (trên Render); có mà sai thì các dòng sau chỗ sai bị bỏ qua, nên phải dừng.
+    if let Err(e) = dotenvy::dotenv() && !e.not_found() {
+        // Không in nội dung dòng lỗi vì có thể chứa mật khẩu.
+        panic!("File .env sai cú pháp, giá trị có khoảng trắng phải đặt trong ngoặc kép");
+    }
     tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
     let url = var("DATABASE_URL").expect("Thiếu DATABASE_URL, xem backend/.env.example");
     let db = PgPoolOptions::new()
@@ -79,7 +83,7 @@ async fn main() {
     let mut app = App {
         db,
         claude_code,
-        ai: var("ANTHROPIC_API_KEY").filter(|_| !claude_code).map(|_| anthropic::Client::from_env().expect("Cấu hình Claude API không hợp lệ")),
+        ai: var("ANTHROPIC_API_KEY").or(var("ANTHROPIC_AUTH_TOKEN")).filter(|_| !claude_code).map(|_| anthropic::Client::from_env().expect("Cấu hình Claude API không hợp lệ")),
         gen_model: var("AI_MODEL_GENERATE").unwrap_or("claude-opus-5-6".into()).into(),
         chat_model: var("AI_MODEL_CHAT").unwrap_or("claude-haiku-5-5".into()).into(),
         hashing: Arc::new(Semaphore::new(2)),

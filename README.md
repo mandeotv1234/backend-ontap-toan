@@ -29,6 +29,7 @@ Muốn đổi cấu trúc: thêm file mới, ví dụ `migrations/0003_ten_thay_
 - Đổi model bằng `AI_MODEL_GENERATE` (ra đề, mặc định Opus 5.6 để đáp án chắc) và `AI_MODEL_CHAT` (giảng bài, mặc định Haiku 5.5 vì rẻ và nhanh). Hạn mức mỗi ngày chỉnh ở trang **Quản trị**.
 - **Không dùng API key:** `AI_PROVIDER=claude-code` gọi thẳng Claude Code đã đăng nhập trên máy thầy, tính vào gói Claude của thầy. Đề ghi vào Neon nên hiện ngay trên web đã deploy. Ở chế độ này backend chỉ nghe ở `127.0.0.1` và chỉ giáo viên dùng được AI: điều khoản của Anthropic không cho phục vụ người khác bằng gói cá nhân. Không đặt biến này trên Render.
 - **Có `ANTHROPIC_API_KEY`** (và không đặt `AI_PROVIDER`): AI chạy trên máy chủ, học sinh cũng hỏi được từng câu.
+- **Cổng LLM tương thích Anthropic:** đặt `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL` và hai tên model của cổng đó. Model phải trả được JSON theo schema (`output_config.format`), nếu không thì tạo đề sẽ báo lỗi.
 - **Không có cả hai:** trang Tạo đề cho chép yêu cầu đầy đủ sang Claude rồi dán kết quả về.
 - Câu AI giải lại không khớp, và câu có hình do AI vẽ, phải được giáo viên xác nhận thì mới duyệt được đề.
 
