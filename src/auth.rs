@@ -24,6 +24,10 @@ pub struct User {
     pub role: String,
     /// Học sinh: khối tự khai. Giáo viên: khối của lớp phụ trách, để trống nếu chưa được phân lớp.
     pub grade: Option<i32>,
+    /// Đã quá một phút chưa ghi lại lần hoạt động cuối.
+    #[serde(skip)]
+    #[sqlx(default)]
+    stale: bool,
 }
 impl User {
     /// Mỗi giáo viên chỉ ra đề cho khối của lớp mình; quản trị viên không phụ trách lớp thì không bị giới hạn.
@@ -51,8 +55,18 @@ impl FromRequestParts<App> for User {
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Res<Self> {
         let expired = || AppError(StatusCode::UNAUTHORIZED, "Vui lòng đăng nhập".into());
         let token = session_token(&parts.headers).ok_or_else(expired)?;
-        sqlx::query_as("select u.id, email, name, role, work_grade(u) grade from sessions s join users u on u.id = s.user_id where token_hash = $1 and expires_at > now() and active")
-            .bind(digest(&token)).fetch_optional(&app.db).await?.ok_or_else(expired)
+        let user: User = sqlx::query_as("select u.id, email, name, role, work_grade(u) grade, coalesce(last_seen_at < now() - interval '1 minute', true) stale from sessions s join users u on u.id = s.user_id where token_hash = $1 and expires_at > now() and active")
+            .bind(digest(&token)).fetch_optional(&app.db).await?.ok_or_else(expired)?;
+        if user.stale {
+            let (db, id) = (app.db.clone(), user.id);
+            // Ghi riêng để người dùng không phải chờ.
+            tokio::spawn(async move {
+                if let Err(e) = sqlx::query("update users set last_seen_at = now() where id = $1").bind(id).execute(&db).await {
+                    tracing::warn!("last_seen_at: {e}");
+                }
+            });
+        }
+        Ok(user)
     }
 }
 macro_rules! role_guard {

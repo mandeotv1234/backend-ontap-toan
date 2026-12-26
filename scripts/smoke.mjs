@@ -38,6 +38,8 @@ step('đăng ký, đăng nhập, tự đăng ký không lên được quyền ca
 for (const p of ['/exams', '/bank', '/classes', '/teacher/home', '/admin/users']) await s1.get(p, 403)
 await t1.get('/admin/users', 403)
 await t1.get('/student/stats', 403)
+for (const p of ['/admin/overview', '/admin/feedback', '/admin/settings']) { await s1.get(p, 403); await t1.get(p, 403) }
+await t1.get('/student/survey', 403)
 step('chặn sai vai trò')
 
 // Ba lớp cố định: giao lớp 12 cho t1, lớp 11 cho t2
@@ -88,6 +90,9 @@ assert.equal((await t1.get(`/assignments/${asg}`)).students.find((x) => x.name =
 step('luyện không tính giờ')
 await s2.post(`/student/assignments/${asg}/practice`)
 const [{ id: att }, { id: same }] = await Promise.all([s1.post(`/student/assignments/${asg}/start`, {}), s1.post(`/student/assignments/${asg}/start`, {})])
+const live = (await admin.get('/admin/overview')).live.find((x) => x.id === att)
+assert(live?.timed && live.deadline_at && live.questions > 0 && live.class_name === '12A', JSON.stringify(live))
+assert.equal((await admin.get(`/admin/users?show=doing&q=s1.${run}`)).items[0].doing, live.title)
 assert.equal(att, same)
 let v = await s1.get(`/attempts/${att}`)
 assert.equal(v.questions.length, 3)
@@ -202,6 +207,29 @@ if ((await t1.get('/ai/status')).enabled && process.env.TEST_AI) {
   await s2.post(`/attempts/${att}/questions/${q1}/chat`, { message: 'xem trộm' }, 404)
   step('AI tạo đề, soạn một câu, giải thích')
 }
+// Khảo sát và trang quản trị
+assert.equal((await s1.get('/student/survey')).due, true)
+await s1.post('/student/survey/later', {})
+assert.equal((await s1.get('/student/survey')).due, false)
+for (const b of [{ rating: 6 }, { rating: 4, wants: ['la'] }, { rating: 4, wants: ['video', 'video'] }]) await s1.post('/student/survey', b, 400)
+await s2.post('/student/survey', { rating: 4, attempt_id: att }, 404)
+assert.equal((await s2.get('/student/survey')).due, true, 'gửi hỏng thì không được tính là đã trả lời')
+const word = `góp ý ${run}`
+await s1.post('/student/survey', { rating: 2, ease: 4, difficulty: 'hard', wants: ['video', 'plan'], comment: word, attempt_id: att })
+const fb = (await admin.get('/admin/feedback?days=30&show=unread')).items.find((x) => x.comment === word)
+assert(fb.exam && fb.difficulty === 'hard' && fb.wants.length === 2 && fb.read_at === null, JSON.stringify(fb))
+await admin.put(`/admin/feedback/${fb.id}`, { read: true })
+const has = async (show) => (await admin.get(`/admin/feedback?show=${show}`)).items.some((x) => x.id === fb.id)
+assert.deepEqual([await has('unread'), await has('low'), await has('comment'), await has('')], [false, true, true, true])
+for (let i = 0; i < 4; i++) await s1.post('/student/survey', { rating: 5 })
+await s1.post('/student/survey', { rating: 5 }, 400)
+const seen = await admin.get(`/admin/users?q=s1.${run}`)
+assert(seen.total === 1 && seen.items[0].online && seen.items[0].attempts > 0, JSON.stringify(seen))
+assert.equal((await admin.get(`/admin/users?q=${run}&role=teacher`)).total, 2)
+const view = await admin.get('/admin/overview')
+assert(view.online >= 1 && view.new_week >= 2 && view.days.length === 14 && view.days.at(-1).signups >= 2 && view.days.reduce((n, d) => n + d.submitted, 0) > 0, JSON.stringify(view))
+step('khảo sát học sinh, trang quản trị')
+
 await s1.put('/me/password', { current: 'Matkhau@123', next: 'Matkhau@moi1' })
 await s1.get('/me')
 await admin.put(`/admin/users/${s1id}`, { role: 'student', active: false })

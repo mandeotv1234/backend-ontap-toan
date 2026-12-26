@@ -250,6 +250,7 @@ pub async fn save(State(app): State<App>, Student(s): Student, Path(id): Path<Uu
         return Err(AppError(StatusCode::GONE, "Đã hết giờ làm bài".into()));
     }
     store(&mut tx, id, &layout, &b.items).await?;
+    sqlx::query("update attempts set active_at = now() where id = $1").bind(id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(json!({})))
 }

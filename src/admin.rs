@@ -1,5 +1,6 @@
 use crate::{
     App,
+    attempts::finalize_overdue,
     auth::{Admin, check_password_rule, insert_user, set_password},
     error::*,
     row, rows,
@@ -16,9 +17,29 @@ use uuid::Uuid;
 pub struct Search {
     #[serde(default)]
     q: String,
+    #[serde(default)]
+    role: String,
+    #[serde(default)]
+    show: String,
+    #[serde(default)]
+    page: i64,
 }
 pub async fn users(State(app): State<App>, _: Admin, Query(s): Query<Search>) -> JsonRes {
-    Ok(Json(rows!(&app.db, "select id, email, name, role, grade, active, created_at from users where strpos(email || ' ' || lower(name), lower($1)) > 0 order by created_at desc limit 200", s.q.trim())))
+    Ok(Json(row!(
+        &app.db,
+        "with f as (select u.*, work_grade(u) at_grade from users u where strpos(email || ' ' || lower(name), lower($1)) > 0 and ($2 = '' or role = $2)
+            and case $3 when 'online' then last_seen_at > now() - interval '5 minutes' when 'doing' then exists (select 1 from live_attempts l where l.student_id = u.id)
+                when 'new' then created_at > now() - interval '7 days' when 'locked' then not active else true end)
+        select (select count(*) from f) total, (select coalesce(json_agg(t), '[]') from (
+            select id, email, name, role, at_grade grade, active, created_at, last_seen_at, coalesce(last_seen_at > now() - interval '5 minutes', false) online, x.attempts, x.average,
+                (select e.title from live_attempts l join exams e on e.id = l.exam_id where l.student_id = f.id order by (l.assignment_id is null), l.active_at desc limit 1) doing
+            from f, lateral (select count(*) attempts, round(avg(score)::numeric, 2)::float8 average from attempts where student_id = f.id and submitted_at is not null) x
+            order by created_at desc, id limit 20 offset $4) t) items",
+        s.q.trim(),
+        s.role,
+        s.show,
+        (s.page.clamp(1, 100_000) - 1) * 20
+    )))
 }
 #[derive(Deserialize)]
 pub struct NewUser {
@@ -94,20 +115,40 @@ pub async fn set_class_teacher(State(app): State<App>, _: Admin, Path(id): Path<
     if done.rows_affected() == 0 { Err(not_found()) } else { Ok(Json(json!({}))) }
 }
 pub async fn overview(State(app): State<App>, _: Admin) -> JsonRes {
+    finalize_overdue(&app).await?;
     let mut o = row!(
         &app.db,
-        "select (select count(*) from users where role='student') students, (select count(*) from users where role<>'student') teachers,
-        (select count(*) from exams where kind='exam') exams, (select count(*) from attempts where submitted_at is not null) attempts"
+        "select (select count(*) from users where role = 'student') students, (select count(*) from users where role = 'teacher') teachers,
+        (select count(*) from users where role = 'student' and created_at > now() - interval '7 days') new_week,
+        (select count(*) from users where role = 'student' and created_at between now() - interval '14 days' and now() - interval '7 days') new_before,
+        (select count(*) from users where last_seen_at > now() - interval '5 minutes') online,
+        (select count(distinct student_id) from attempts where started_at > now() - interval '7 days') active_week,
+        (select count(*) from attempts where submitted_at is not null) submitted,
+        (select count(*) from attempts where submitted_at >= date_trunc('day', now() at time zone 'Asia/Ho_Chi_Minh') at time zone 'Asia/Ho_Chi_Minh') submitted_today,
+        (select count(*) from exams where kind = 'exam') exams, (select count(*) from feedback where read_at is null) feedback_unread,
+        (select avg(rating)::float8 from feedback) feedback_rating, (select count(*) from feedback) feedback_count, now() server_now"
     );
-    o["settings"] = row!(
+    o["live"] = rows!(&app.db, "select l.id, u.name student, u.email, e.title, c.name class_name, l.assignment_id is not null timed, l.started_at, l.deadline_at, l.active_at, l.tab_leaves,
+            (select count(*) from exam_questions where exam_id = e.id) questions, (select count(*) from attempt_answers where attempt_id = l.id and response is not null and response <> 'null') answered
+        from live_attempts l join users u on u.id = l.student_id join exams e on e.id = l.exam_id left join assignments s on s.id = coalesce(l.assignment_id, l.practice_of) left join classes c on c.id = s.class_id
+        order by (l.assignment_id is null), l.deadline_at, l.started_at desc limit 100");
+    o["days"] = rows!(&app.db, "select d::date::text \"day\", (select count(*) from users where role = 'student' and (created_at at time zone 'Asia/Ho_Chi_Minh')::date = d::date) signups,
+            (select count(*) from attempts where (submitted_at at time zone 'Asia/Ho_Chi_Minh')::date = d::date) submitted
+        from generate_series((now() at time zone 'Asia/Ho_Chi_Minh')::date - 13, (now() at time zone 'Asia/Ho_Chi_Minh')::date, interval '1 day') d order by d");
+    o["comments"] = rows!(&app.db, "select f.id, u.name, f.rating, f.comment, f.created_at from feedback f join users u on u.id = f.user_id where f.comment <> '' order by f.created_at desc limit 4");
+    o["newest"] = rows!(&app.db, "select id, name, email, grade, created_at from users where role = 'student' order by created_at desc limit 6");
+    Ok(Json(o))
+}
+pub async fn settings(State(app): State<App>, _: Admin) -> JsonRes {
+    let limits = row!(
         &app.db,
         "select max(value) filter (where key='student_chat_daily') student_chat_daily, max(value) filter (where key='student_gen_daily') student_gen_daily, max(value) filter (where key='teacher_gen_daily') teacher_gen_daily from settings"
     );
-    o["usage"] = rows!(
+    let usage = rows!(
         &app.db,
         "select kind, sum(calls) calls, sum(input_tokens)::bigint input_tokens, sum(output_tokens)::bigint output_tokens from ai_usage where day > current_date - 30 group by kind order by kind"
     );
-    Ok(Json(o))
+    Ok(Json(json!({ "limits": limits, "usage": usage })))
 }
 pub async fn save_settings(State(app): State<App>, _: Admin, Json(b): Json<Value>) -> JsonRes {
     for key in ["student_chat_daily", "student_gen_daily", "teacher_gen_daily"] {

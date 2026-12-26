@@ -8,6 +8,7 @@ mod claude_code;
 mod db;
 mod error;
 mod exams;
+mod feedback;
 mod grading;
 mod images;
 mod practice;
@@ -133,7 +134,9 @@ fn router(app: App) -> Router {
         .route("/admin/classes", get(admin::classes))
         .route("/admin/classes/{id}", put(admin::set_class_teacher))
         .route("/admin/overview", get(admin::overview))
-        .route("/admin/settings", put(admin::save_settings))
+        .route("/admin/settings", get(admin::settings).put(admin::save_settings))
+        .route("/admin/feedback", get(feedback::list))
+        .route("/admin/feedback/{id}", put(feedback::mark))
         .route("/teacher/home", get(stats::teacher_home))
         .route("/teacher/students/{id}", get(stats::of_student))
         .route("/teacher/attempts/{id}", get(attempts::teacher_view))
@@ -159,6 +162,8 @@ fn router(app: App) -> Router {
         .route("/student/assignments", get(attempts::assignments))
         .route("/student/assignments/{id}/start", post(attempts::start))
         .route("/student/assignments/{id}/practice", post(attempts::practise))
+        .route("/student/survey", get(feedback::due).post(feedback::send))
+        .route("/student/survey/later", post(feedback::later))
         .route("/student/history", get(attempts::history))
         .route("/student/stats", get(stats::mine))
         .route("/student/mistakes", get(practice::mistakes).post(practice::retry))
