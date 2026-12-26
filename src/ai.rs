@@ -582,13 +582,66 @@ fn shown(answer: &str) -> usize {
         answer.len() - held
     })
 }
-fn suggestions(answer: &str) -> Vec<String> {
+fn suggestions(answer: &str, most: usize) -> Vec<String> {
     let Some((_, tail)) = answer.split_once(NEXT) else { return vec![] };
     tail.lines()
         .map(|l| l.trim().trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '-' | '*' | '•' | '.' | ')' | ' ')).trim_matches('"').trim().to_owned())
         .filter(|l| !l.is_empty() && l.chars().count() <= 120)
-        .take(3)
+        .take(most)
         .collect()
+}
+
+const STARTERS: &str = "Một học sinh THPT vừa nộp bài và đang xem lại một câu Toán. Viết sẵn bốn câu mà chính học sinh này nên hỏi gia sư đầu tiên, hợp với kết quả của em ở câu này.
+
+- Làm sai: hỏi trúng chỗ sai. Ít nhất một câu nêu thẳng kết quả em đã chọn (câu trả lời ngắn thì nói 'mình ra') và hỏi vì sao nó không đúng, một câu hỏi về bước hoặc công thức dễ nhầm của bài, một câu xin bài tương tự để sửa đúng lỗi đó.
+- Đúng một phần: hỏi về đúng những ý đã sai hoặc bỏ trống, gọi tên ý a, b, c, d.
+- Bỏ trống: hỏi nên bắt đầu từ đâu, dấu hiệu nhận dạng, công thức cần dùng.
+- Làm đúng: không giải thích lại bài. Hỏi cách nhanh hơn, xin bài nâng cao từ chính bài này, hỏi nếu đổi một dữ kiện cụ thể trong đề thì sao, hoặc kiến thức nối tiếp.
+
+Mỗi câu phải nhắc tới nội dung riêng của bài (tên hàm số, đại lượng, bước giải, con số), không viết câu dùng được cho bài nào cũng được. Viết bằng lời học sinh, xưng 'mình', viết hoa chữ đầu câu, tối đa 14 từ, không dùng LaTeX, không gọi phương án theo chữ cái A, B, C, D. Bốn câu hỏi về bốn điều khác nhau.
+
+Chỉ trả về dòng <<<GOI_Y>>> rồi bốn dòng, mỗi dòng một câu, không đánh số.";
+/// Lời dặn về kết quả của câu, kèm từng ý đúng sai đối với câu bốn ý.
+fn outcome(q: &Value) -> String {
+    let kind = q["kind"].as_str().unwrap_or("");
+    let blank = q["response"].is_null() || q["response"].as_array().is_some_and(|a| a.iter().all(Value::is_null));
+    let earned = grading::grade(kind, &q["answer"], &q["response"]);
+    let mut out = if blank { "BỎ TRỐNG" } else if earned >= 1.0 { "LÀM ĐÚNG" } else if earned > 0.0 { "ĐÚNG MỘT PHẦN" } else { "LÀM SAI" }.to_owned();
+    if let (false, "tf", Some(right), Some(mine)) = (blank, kind, q["answer"].as_array(), q["response"].as_array()) {
+        for ((name, r), m) in ["a", "b", "c", "d"].iter().zip(right).zip(mine) {
+            out.push_str(&format!("\n- Ý {name}: {}", if m.is_null() { "bỏ trống" } else if m == r { "trả lời đúng" } else { "trả lời sai" }));
+        }
+    }
+    out
+}
+/// Gợi ý mở đầu theo đúng câu hỏi và câu trả lời. Không tính vào lượt hỏi của học sinh.
+pub async fn starters(State(app): State<App>, Student(s): Student, Path((attempt, question)): Path<(Uuid, Uuid)>) -> JsonRes {
+    let q = reviewable_question(&app, s.id, attempt, question).await?;
+    ensure_not_in_exam(&app, s.id).await?;
+    let ai = client(&app)?;
+    // Đề được sửa hoặc trả lời khác đi thì khóa cũng khác.
+    let key: String = sqlx::query_scalar("select md5($1)").bind(json!([q["stem"], q["options"], q["answer"], q["response"]]).to_string()).fetch_one(&app.db).await?;
+    let saved: Option<Value> = sqlx::query_scalar("select suggestions from ai_starters where question_id = $1 and key = $2").bind(question).bind(&key).fetch_optional(&app.db).await?;
+    if let Some(v) = saved {
+        return Ok(Json(v));
+    }
+    let prompt = format!("{}\n\nKết quả của học sinh: {}", about(&q), outcome(&q));
+    let params = MessageCreateParams::new(&*app.chat_model, [MessageParam::user(prompt)], 4_000).system(STARTERS).output_config(OutputConfig::new().effort(EffortLevel::Low));
+    let fail = |e: String| AppError(StatusCode::BAD_GATEWAY, e);
+    let mut stream = ai.messages().create_stream(params).accumulate().await.map_err(|e| fail(call_error(&e)))?;
+    let mut answer = String::new();
+    while let Some(event) = stream.try_next().await.map_err(|e| fail(e.to_string()))? {
+        answer.push_str(event.text_delta().unwrap_or_default());
+    }
+    if let Ok(m) = stream.final_message().await {
+        record(&app, s.id, "starters", m.usage.input_tokens, m.usage.output_tokens).await;
+    }
+    let list = suggestions(&answer, 4);
+    if list.len() < 3 {
+        return Err(fail("AI chưa viết được gợi ý".into()));
+    }
+    sqlx::query("insert into ai_starters (question_id, key, suggestions) values ($1, $2, $3) on conflict do nothing").bind(question).bind(&key).bind(json!(list)).execute(&app.db).await?;
+    Ok(Json(json!(list)))
 }
 
 async fn reviewable_question(app: &App, student: Uuid, attempt: Uuid, question: Uuid) -> Res<Value> {
@@ -632,10 +685,7 @@ pub async fn chat(State(app): State<App>, Student(s): Student, Path((attempt, qu
         turns.insert(0, MessageParam::user(pictures));
     }
     let context = format!(
-        "{TUTOR}\n\nCâu đang xem (lớp {}, chuyên đề {}):\n{}\n\n{}\n\nĐáp án đúng: {}\nHọc sinh đã trả lời: {}\n\nLời giải trong đề:\n{}{drawings}",
-        q["grade"], q["topic"].as_str().unwrap_or(""), q["stem"].as_str().unwrap_or(""),
-        q["options"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|o| format!("- {o}")).collect::<Vec<_>>().join("\n"),
-        in_words(&q, &q["answer"]), in_words(&q, &q["response"]), q["solution"].as_str().unwrap_or("")
+        "{TUTOR}\n\n{}{drawings}", about(&q)
     );
     let params = MessageCreateParams::new(&*app.chat_model, turns, 16_000).system(context).output_config(OutputConfig::new().effort(EffortLevel::Low));
 
@@ -673,7 +723,7 @@ pub async fn chat(State(app): State<App>, Student(s): Student, Path((attempt, qu
         if let Ok(m) = stream.final_message().await {
             record(&app, s.id, "chat", m.usage.input_tokens, m.usage.output_tokens).await;
         }
-        let next = suggestions(&answer);
+        let next = suggestions(&answer, 3);
         // Hết câu trả lời mà không thấy dấu tách thì phần đang giữ lại là nội dung thật.
         let end = answer.find(NEXT).unwrap_or(answer.len());
         if end > sent {
@@ -698,6 +748,15 @@ pub async fn chat(State(app): State<App>, Student(s): Student, Path((attempt, qu
     )
         .into_response())
 }
+/// Đề, đáp án, câu trả lời và lời giải, viết thành lời cho AI đọc.
+fn about(q: &Value) -> String {
+    format!(
+        "Câu đang xem (lớp {}, chuyên đề {}):\n{}\n\n{}\n\nĐáp án đúng: {}\nHọc sinh đã trả lời: {}\n\nLời giải trong đề:\n{}",
+        q["grade"], q["topic"].as_str().unwrap_or(""), q["stem"].as_str().unwrap_or(""),
+        q["options"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|o| format!("- {o}")).collect::<Vec<_>>().join("\n"),
+        in_words(q, &q["answer"]), in_words(q, &q["response"]), q["solution"].as_str().unwrap_or("")
+    )
+}
 /// Học sinh thấy phương án đã xáo, nên nói bằng nội dung thay vì chữ cái.
 fn in_words(q: &Value, v: &Value) -> String {
     match (q["kind"].as_str(), v) {
@@ -720,14 +779,23 @@ mod tests {
     #[test]
     fn follow_ups_are_split_from_the_answer() {
         let full = "Đạo hàm là $2x$.\n<<<GOI_Y>>>\n- Vì sao là 2x?\n2. Mình thử lại nhé\n\n\"Cho mình gợi ý\"\nthừa";
-        assert_eq!(suggestions(full), ["Vì sao là 2x?", "Mình thử lại nhé", "Cho mình gợi ý"]);
+        assert_eq!(suggestions(full, 3), ["Vì sao là 2x?", "Mình thử lại nhé", "Cho mình gợi ý"]);
         // Dù bị cắt ở đâu thì học sinh cũng không thấy dấu tách.
         for (i, _) in full.char_indices() {
             let part = &full[..i];
             assert!(!part[..shown(part)].contains("<<"), "{part}");
         }
         assert_eq!(shown("a < b"), 5);
-        assert!(suggestions("không có").is_empty());
+        assert!(suggestions("không có", 3).is_empty());
+    }
+    #[test]
+    fn outcome_names_the_wrong_statements() {
+        let q = |kind: &str, answer: Value, response: Value| outcome(&json!({ "kind": kind, "answer": answer, "response": response }));
+        assert_eq!(q("mcq", json!(1), json!(1)), "LÀM ĐÚNG");
+        assert_eq!(q("mcq", json!(1), json!(0)), "LÀM SAI");
+        assert_eq!(q("short", json!("2,5"), Value::Null), "BỎ TRỐNG");
+        assert_eq!(q("tf", json!([true, true, false, true]), json!([null, null, null, null])), "BỎ TRỐNG");
+        assert_eq!(q("tf", json!([true, true, false, true]), json!([true, false, null, true])), "ĐÚNG MỘT PHẦN\n- Ý a: trả lời đúng\n- Ý b: trả lời sai\n- Ý c: bỏ trống\n- Ý d: trả lời đúng");
     }
     #[test]
     fn pasted_json_with_fences_and_escaped_latex() {

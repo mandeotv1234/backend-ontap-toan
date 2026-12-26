@@ -329,10 +329,12 @@ pub async fn regrade_exam(app: &App, exam: Uuid) -> Res<usize> {
 /// AI và luyện tập bị khóa trong lúc đang có bài kiểm tra chưa nộp.
 pub async fn ensure_not_in_exam(app: &App, student: Uuid) -> Res<()> {
     finalize_overdue(app).await?;
-    let busy: bool = sqlx::query_scalar("select exists(select 1 from attempts where student_id = $1 and submitted_at is null and assignment_id is not null)")
-        .bind(student).fetch_one(&app.db).await?;
-    if busy {
-        return Err(AppError(StatusCode::LOCKED, "Em đang có bài kiểm tra chưa nộp. Hãy nộp bài rồi dùng tính năng này nhé.".into()));
+    let open: Option<(String, Option<i32>)> = sqlx::query_as("select e.title, ceil(extract(epoch from a.deadline_at - now()) / 60)::int from attempts a join exams e on e.id = a.exam_id
+        where a.student_id = $1 and a.submitted_at is null and a.assignment_id is not null order by a.started_at limit 1")
+        .bind(student).fetch_optional(&app.db).await?;
+    if let Some((title, left)) = open {
+        let left = left.map_or(String::new(), |m| format!(", còn {} phút", m.max(1)));
+        return Err(AppError(StatusCode::LOCKED, format!("Bạn đang thi dở “{title}”{left}. Nộp bài đó rồi dùng tính năng này nhé.")));
     }
     Ok(())
 }

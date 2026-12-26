@@ -168,6 +168,7 @@ fn router(app: App) -> Router {
         .route("/attempts/{id}/submit", post(attempts::submit))
         .route("/attempts/{id}/leave", post(attempts::leave_tab))
         .route("/attempts/{id}/questions/{qid}/chat", get(ai::chat_history).post(ai::chat))
+        .route("/attempts/{id}/questions/{qid}/suggestions", get(ai::starters))
         .route("/images", post(images::upload))
         .route("/images/{id}", get(images::show))
         .route("/ai/status", get(ai::status))
