@@ -4,6 +4,7 @@ mod assignments;
 mod attempts;
 mod auth;
 mod classes;
+mod claude_code;
 mod db;
 mod error;
 mod exams;
@@ -33,6 +34,8 @@ use uuid::Uuid;
 pub struct App {
     pub db: PgPool,
     pub ai: Option<anthropic::Client>,
+    /// Gọi Claude Code đang đăng nhập trên máy này thay cho API; chỉ phục vụ giáo viên.
+    pub claude_code: bool,
     pub gen_model: Arc<str>,
     pub chat_model: Arc<str>,
     /// Argon2 tốn khoảng 19 MB mỗi lần băm, máy free chỉ có 512 MB.
@@ -41,6 +44,12 @@ pub struct App {
     pub login_fails: Arc<Mutex<HashMap<String, (u32, Instant)>>>,
     pub dummy_hash: String,
     pub cookie_secure: bool,
+}
+
+impl App {
+    pub fn runner(&self) -> &'static str {
+        if self.claude_code { "claude-code" } else { "api" }
+    }
 }
 
 fn var(key: &str) -> Option<String> {
@@ -62,9 +71,15 @@ async fn main() {
         .expect("Không kết nối được cơ sở dữ liệu, hãy kiểm tra DATABASE_URL");
     sqlx::migrate!().run(&db).await.expect("Không tạo được bảng dữ liệu");
 
+    let claude_code = match var("AI_PROVIDER").as_deref() {
+        None | Some("api") => false,
+        Some("claude-code") => true,
+        Some(other) => panic!("AI_PROVIDER phải là api hoặc claude-code, không phải {other}"),
+    };
     let mut app = App {
         db,
-        ai: var("ANTHROPIC_API_KEY").map(|_| anthropic::Client::from_env().expect("Cấu hình Claude API không hợp lệ")),
+        claude_code,
+        ai: var("ANTHROPIC_API_KEY").filter(|_| !claude_code).map(|_| anthropic::Client::from_env().expect("Cấu hình Claude API không hợp lệ")),
         gen_model: var("AI_MODEL_GENERATE").unwrap_or("claude-opus-5-5".into()).into(),
         chat_model: var("AI_MODEL_CHAT").unwrap_or("claude-opus-5-5".into()).into(),
         hashing: Arc::new(Semaphore::new(2)),
@@ -79,11 +94,13 @@ async fn main() {
         seed_bank(&app.db, admin).await.expect("Không nạp được câu hỏi mẫu");
     }
     // Đề đang tạo dở khi máy chủ tắt sẽ không bao giờ xong.
-    sqlx::query("update ai_jobs set status = 'failed', error = 'Máy chủ vừa khởi động lại, hãy tạo lại đề' where status = 'running'").execute(&app.db).await.expect("ai_jobs");
+    sqlx::query("update ai_jobs set status = 'failed', error = 'Máy chủ vừa khởi động lại, hãy tạo lại đề' where status = 'running' and runner = $1").bind(app.runner()).execute(&app.db).await.expect("ai_jobs");
 
     let port = var("PORT").and_then(|p| p.parse().ok()).unwrap_or(8080);
-    let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await.expect("Cổng đang được dùng");
-    tracing::info!("Chạy tại http://localhost:{port}, AI: {}", if app.ai.is_some() { "bật" } else { "tắt" });
+    // Claude Code dùng tài khoản riêng của thầy nên không mở cho máy khác gọi vào.
+    let host = if app.claude_code { "127.0.0.1" } else { "0.0.0.0" };
+    let listener = tokio::net::TcpListener::bind((host, port)).await.expect("Cổng đang được dùng");
+    tracing::info!("Chạy tại http://localhost:{port}, AI: {}", if app.claude_code { "Claude Code trên máy này" } else if app.ai.is_some() { "API" } else { "tắt" });
     axum::serve(listener, router(app)).with_graceful_shutdown(shutdown()).await.expect("server");
 }
 async fn shutdown() {

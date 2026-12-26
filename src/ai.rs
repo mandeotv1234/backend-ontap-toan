@@ -3,6 +3,7 @@ use crate::{
     App,
     attempts::ensure_not_in_exam,
     auth::{Student, Teacher, User},
+    claude_code,
     error::*,
     exams::{QuestionIn, TOPICS, insert_question, owns_exam},
     grading, images, row, rows,
@@ -169,7 +170,7 @@ Yêu cầu:
 - Chỉ dùng kiến thức trong chương trình của khối lớp đó.
 - Đề phải đủ dữ kiện. Bảng số liệu viết bằng bảng Markdown.
 - Câu nào cần nhìn mới hiểu (đọc đồ thị, bảng biến thiên, hình học, hình khối thực tế) thì vẽ hình vào trường figure; câu khác để null và không nhắc tới hình. Nếu người ra đề yêu cầu có hình thì làm theo.
-- figure là một thẻ <svg> hoàn chỉnh có xmlns và viewBox rộng 400 đến 520, nền trắng, nét #14213d, điểm nhấn #1d56d6, chữ font sans-serif cỡ 14 đến 16, chỉ dùng path, line, polyline, polygon, circle, ellipse, rect, text. Tính tọa độ từ dữ kiện để hình đúng: đồ thị lấy đủ điểm theo công thức hàm số, trục có mũi tên và số; hình không gian dùng nét đứt cho cạnh khuất; nhãn không đè lên nét. Không ghi đáp án lên hình.
+- figure là một thẻ <svg> hoàn chỉnh có xmlns và viewBox rộng 400 đến 520, nền trắng, nét #14213d, điểm nhấn #1d56d6, chữ font sans-serif cỡ 14 đến 16, chỉ dùng path, line, polyline, polygon, circle, ellipse, rect, text. Tính tọa độ từ dữ kiện để hình đúng: đường cong lấy ít nhất 40 điểm theo công thức hàm số để nét trơn, không gãy khúc, trục có mũi tên và số; hình không gian dùng nét đứt cho cạnh khuất; nhãn không đè lên nét. Không ghi đáp án lên hình.
 - Công thức viết bằng LaTeX trong $...$, công thức đứng riêng trong $$...$$. Số thập phân dùng dấu phẩy, trong LaTeX viết {{,}}.
 - Tự giải từng câu trước khi chốt đáp án. Lời giải viết từng bước cho học sinh tự học, nêu kiến thức dùng tới. Thứ tự phương án sẽ bị xáo nên không gọi phương án theo chữ cái.
 - Viết tiếng Việt có dấu."
@@ -180,6 +181,13 @@ Yêu cầu:
 
 fn client(app: &App) -> Res<&Client> {
     app.ai.as_ref().ok_or_else(|| AppError(StatusCode::SERVICE_UNAVAILABLE, "Chưa bật AI trên máy chủ. Giáo viên có thể dùng cách dán thủ công.".into()))
+}
+/// Claude Code là tài khoản cá nhân của thầy, học sinh không được dùng qua đó.
+fn available(app: &App, student: bool) -> bool {
+    app.ai.is_some() || (app.claude_code && !student)
+}
+fn ensure_available(app: &App, student: bool) -> Res<()> {
+    if available(app, student) { Ok(()) } else { client(app).map(|_| ()) }
 }
 fn call_error(e: &CallError) -> String {
     tracing::error!("claude: {e}");
@@ -194,6 +202,15 @@ fn call_error(e: &CallError) -> String {
 }
 /// Yêu cầu Claude trả về JSON đúng kiểu T, đồng thời ghi lại lượng token đã dùng.
 async fn ask<T: DeserializeOwned + JsonSchema>(app: &App, user: Uuid, usage_kind: &str, system: String, prompt: String, effort: EffortLevel) -> Result<T, String> {
+    if app.claude_code {
+        let schema = json!(JsonOutputFormat::for_type::<T>())["schema"].to_string();
+        let reply = claude_code::ask(&app.gen_model, &system, &prompt, &schema).await?;
+        record(app, user, usage_kind, reply.input_tokens, reply.output_tokens).await;
+        return serde_json::from_value(reply.output).map_err(|e| {
+            tracing::error!("claude code output: {e}");
+            "AI trả về dữ liệu không đúng dạng, hãy thử lại".into()
+        });
+    }
     let ai = client(app).map_err(|e| e.1)?;
     let params = MessageCreateParams::new(&*app.gen_model, [MessageParam::user(prompt)], 64_000)
         .system(system)
@@ -243,7 +260,7 @@ pub async fn status(State(app): State<App>, user: User) -> JsonRes {
     let used = |k: &str| used.as_array().into_iter().flatten().find(|r| r["kind"] == k).map_or(0, |r| r["calls"].as_i64().unwrap_or(0));
     let student = user.role == "student";
     Ok(Json(json!({
-        "enabled": app.ai.is_some(),
+        "enabled": available(&app, student),
         "generate": { "used": used("generate"), "limit": limit(&app, if student { "student_gen_daily" } else { "teacher_gen_daily" }).await? },
         "chat": { "used": used("chat"), "limit": limit(&app, "student_chat_daily").await? },
     })))
@@ -272,8 +289,8 @@ fn exam_request(b: &GenerateIn) -> String {
 /// Tạo đề mất vài phút nên chạy nền; trình duyệt hỏi lại trạng thái qua `job`.
 pub async fn generate(State(app): State<App>, user: User, Json(b): Json<GenerateIn>) -> JsonRes {
     check_prompt(&b.prompt)?;
-    client(&app)?;
     let student = user.role == "student";
+    ensure_available(&app, student)?;
     if student {
         ensure_not_in_exam(&app, user.id).await?;
     }
@@ -283,7 +300,7 @@ pub async fn generate(State(app): State<App>, user: User, Json(b): Json<Generate
         return Err(conflict("Đang có một đề được tạo, hãy chờ xong rồi tạo tiếp"));
     }
     charge(&app, user.id, "generate", max).await?;
-    let job: Uuid = sqlx::query_scalar("insert into ai_jobs (user_id, step) values ($1, 'Đang xếp hàng') returning id").bind(user.id).fetch_one(&app.db).await?;
+    let job: Uuid = sqlx::query_scalar("insert into ai_jobs (user_id, step, runner) values ($1, 'Đang xếp hàng', $2) returning id").bind(user.id).bind(app.runner()).fetch_one(&app.db).await?;
     tokio::spawn(async move {
         let result = {
             let _slot = app.gen_slots.acquire().await.expect("semaphore open");
@@ -403,7 +420,7 @@ pub struct OneIn {
 /// Trả về bản nháp một câu cho trình soạn, chưa ghi vào đề.
 pub async fn one_question(State(app): State<App>, Teacher(t): Teacher, Json(b): Json<OneIn>) -> JsonRes {
     check_prompt(&b.instruction)?;
-    client(&app)?;
+    ensure_available(&app, false)?;
     charge(&app, t.id, "question", limit(&app, "teacher_gen_daily").await?.saturating_mul(5)).await?;
     let base = b.base.map_or(String::new(), |q| format!("\n\nCâu hiện tại cần thay hoặc sửa:\n{}", json!({ "kind": q.kind, "topic": q.topic, "level": q.level, "stem": q.stem, "options": q.options, "answer": q.answer })));
     let prompt = format!("Soạn đúng một câu hỏi cho lớp {}.\n<yeu_cau>\n{}\n</yeu_cau>{base}", b.grade, b.instruction.trim());

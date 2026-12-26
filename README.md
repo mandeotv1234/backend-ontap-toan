@@ -7,7 +7,7 @@ API cho web luyện đề Toán THPT (lớp 10 đến 12, chương trình 2018),
 Cần Rust (rustup), không cần Docker, dùng thẳng Neon.
 
 1. Neon: **Connect** > tắt **Connection pooling** > chép chuỗi kết nối (tên máy chủ không có `-pooler`).
-2. `cp .env.example .env` rồi điền `DATABASE_URL`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`. Có API key Claude (tạo ở https://platform.claude.com) thì điền thêm `ANTHROPIC_API_KEY`.
+2. `cp .env.example .env` rồi điền `DATABASE_URL`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`. Để `AI_PROVIDER=claude-code` thì máy cần có Claude Code đã đăng nhập (gõ `claude`).
 3. `cargo run`, API chạy ở http://localhost:8080.
 
 Lần chạy đầu tự tạo bảng, tài khoản quản trị và câu hỏi mẫu. File `.env` không được đưa lên git. Nên có một nhánh (branch) Neon riêng để chạy thử.
@@ -27,7 +27,9 @@ Muốn đổi cấu trúc: thêm file mới, ví dụ `migrations/0003_ten_thay_
 ## AI
 
 - Đổi model bằng `AI_MODEL_GENERATE` (ra đề) và `AI_MODEL_CHAT` (giảng bài). Hạn mức mỗi ngày chỉnh ở trang **Quản trị**.
-- Không có API key: trang Tạo đề cho chép yêu cầu đầy đủ sang Claude rồi dán kết quả về.
+- **Không dùng API key:** `AI_PROVIDER=claude-code` gọi thẳng Claude Code đã đăng nhập trên máy thầy, tính vào gói Claude của thầy. Đề ghi vào Neon nên hiện ngay trên web đã deploy. Ở chế độ này backend chỉ nghe ở `127.0.0.1` và chỉ giáo viên dùng được AI: điều khoản của Anthropic không cho phục vụ người khác bằng gói cá nhân. Không đặt biến này trên Render.
+- **Có `ANTHROPIC_API_KEY`** (và không đặt `AI_PROVIDER`): AI chạy trên máy chủ, học sinh cũng hỏi được từng câu.
+- **Không có cả hai:** trang Tạo đề cho chép yêu cầu đầy đủ sang Claude rồi dán kết quả về.
 - Câu AI giải lại không khớp, và câu có hình do AI vẽ, phải được giáo viên xác nhận thì mới duyệt được đề.
 
 ## Kiểm tra
