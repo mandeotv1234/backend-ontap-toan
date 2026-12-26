@@ -34,11 +34,11 @@ pub async fn users(State(app): State<App>, _: Admin, Query(s): Query<Search>) ->
             select id, email, name, role, at_grade grade, active, pending, created_at, last_seen_at, coalesce(last_seen_at > now() - interval '5 minutes', false) online, x.attempts, x.average,
                 (select e.title from live_attempts l join exams e on e.id = l.exam_id where l.student_id = f.id order by (l.assignment_id is null), l.active_at desc limit 1) doing
             from f, lateral (select count(*) attempts, round(avg(score)::numeric, 2)::float8 average from attempts where student_id = f.id and submitted_at is not null) x
-            order by pending desc, created_at desc, id limit 20 offset $4) t) items",
+            order by pending desc, created_at desc, id limit 10 offset $4) t) items",
         s.q.trim(),
         s.role,
         s.show,
-        (s.page.clamp(1, 100_000) - 1) * 20
+        (s.page.clamp(1, 100_000) - 1) * 10
     )))
 }
 #[derive(Deserialize)]
