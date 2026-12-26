@@ -18,6 +18,10 @@ New > Blueprint > chọn repo này (đọc `render.yaml`), điền các biến �
 
 Gói miễn phí ngủ sau 15 phút không có người dùng, lần mở đầu sau đó chờ khoảng một phút. Trước giờ thi nên mở web trước vài phút.
 
+## Redis
+
+`REDIS_URL` (Upstash, dạng `rediss://default:MAT_KHAU@MAY_CHU:6379`, hai chữ s) giữ phiên thi có tính giờ để bài tự nộp khi hết giờ dù học sinh đã tắt máy. Bỏ trống thì web vẫn chạy.
+
 ## Cập nhật cơ sở dữ liệu
 
 Dùng migration của SQLx. Mỗi lần backend khởi động (cả khi deploy), các file chưa chạy trong `migrations/` được chạy lần lượt rồi web mới mở. File đã chạy được ghi nhớ trong bảng `_sqlx_migrations`.

@@ -3,7 +3,7 @@ use crate::{
     auth::{Student, Teacher},
     error::*,
     grading::{grade, to_displayed, to_original, valid_response},
-    row, rows,
+    row, rows, session,
 };
 use axum::{
     Json,
@@ -20,6 +20,8 @@ use uuid::Uuid;
 
 /// Bù độ trễ mạng cho lần lưu cuối cùng khi đồng hồ về 0.
 const GRACE_SECS: i64 = 10;
+/// Quá hạn chừng này giây mà chưa nộp thì máy chủ nộp hộ.
+pub const LATE_SECS: i64 = GRACE_SECS + 5;
 
 type Time = DateTime<Utc>;
 type Rules = (Uuid, Time, Option<Time>, i32, bool, Option<i32>);
@@ -34,24 +36,24 @@ struct Slot {
 
 pub async fn assignments(State(app): State<App>, Student(s): Student) -> JsonRes {
     finalize_overdue(&app).await?;
-    Ok(Json(rows!(&app.db, "select s.id, e.title, e.grade, e.duration_min, c.name class_name, u.name teacher, s.opens_at, s.closes_at, s.max_attempts, s.show_answers,
-        (select count(*) from exam_questions where exam_id = e.id) questions, x.used, x.best, x.open_id, x.last_id
-        from class_members m join classes c on c.id = m.class_id join users u on u.id = c.teacher_id join assignments s on s.class_id = c.id join exams e on e.id = s.exam_id
+    Ok(Json(rows!(&app.db, "select s.id, e.title, e.grade, e.duration_min, c.id class_id, c.name class_name, u.name teacher, s.opens_at, s.closes_at, s.max_attempts, s.show_answers,
+        (select count(*) from exam_questions where exam_id = e.id) questions, x.used, x.best, x.open_id, x.last_id, p.practiced, p.practice_id
+        from classes c join assignments s on s.class_id = c.id left join users u on u.id = c.teacher_id join exams e on e.id = s.exam_id
         left join lateral (select count(*) used, max(score) best, (array_agg(id) filter (where submitted_at is null))[1] open_id, (array_agg(id order by submitted_at desc) filter (where submitted_at is not null))[1] last_id
             from attempts where assignment_id = s.id and student_id = $1) x on true
-        where m.student_id = $1 and not c.archived order by s.closes_at nulls last, s.created_at desc", s.id)))
+        left join lateral (select count(submitted_at) practiced, (array_agg(id) filter (where submitted_at is null))[1] practice_id from attempts where practice_of = s.id and student_id = $1) p on true
+        where not c.archived order by s.closes_at nulls last, s.created_at desc", s.id)))
 }
 pub async fn history(State(app): State<App>, Student(s): Student) -> JsonRes {
-    Ok(Json(rows!(&app.db, "select a.id, a.exam_id, e.title, e.grade, e.kind, a.started_at, a.submitted_at, a.score, attempt_reviewable(a) reviewable
+    Ok(Json(rows!(&app.db, "select a.id, a.exam_id, e.title, e.grade, e.kind, a.started_at, a.submitted_at, a.score, a.practice_of is not null class_practice, attempt_reviewable(a) reviewable
         from attempts a join exams e on e.id = a.exam_id where a.student_id = $1 order by a.started_at desc limit 200", s.id)))
 }
 
 pub async fn start(State(app): State<App>, Student(s): Student, Path(id): Path<Uuid>) -> JsonRes {
     finalize_overdue(&app).await?;
     let a: Option<Rules> = sqlx::query_as(
-        "select s.exam_id, s.opens_at, s.closes_at, s.max_attempts, s.shuffle, e.duration_min from assignments s join exams e on e.id = s.exam_id join classes c on c.id = s.class_id
-         join class_members m on m.class_id = s.class_id and m.student_id = $2 where s.id = $1 and not c.archived")
-        .bind(id).bind(s.id).fetch_optional(&app.db).await?;
+        "select s.exam_id, s.opens_at, s.closes_at, s.max_attempts, s.shuffle, e.duration_min from assignments s join exams e on e.id = s.exam_id join classes c on c.id = s.class_id where s.id = $1 and not c.archived")
+        .bind(id).fetch_optional(&app.db).await?;
     let (exam, opens, closes, max, shuffle, minutes) = a.ok_or_else(not_found)?;
     let open: Option<Uuid> = sqlx::query_scalar("select id from attempts where assignment_id = $1 and student_id = $2 and submitted_at is null")
         .bind(id).bind(s.id).fetch_optional(&app.db).await?;
@@ -69,17 +71,48 @@ pub async fn start(State(app): State<App>, Student(s): Student, Path(id): Path<U
     if used >= max as i64 {
         return Err(bad("Em đã dùng hết số lượt làm bài"));
     }
-    let deadline = [minutes.map(|m| now + Duration::minutes(m as i64)), closes].into_iter().flatten().min();
-    create(&app, exam, Some(id), s.id, shuffle, deadline).await
+    let minutes = minutes.ok_or_else(|| bad("Đề này chưa đặt thời gian nên chỉ luyện được, không thi tính giờ được"))?;
+    let end = now + Duration::minutes(minutes as i64);
+    let deadline = closes.map_or(end, |c| c.min(end));
+    join(&app, id, s.id).await?;
+    create(&app, exam, Mode::Timed(id), s.id, shuffle, Some(deadline)).await
+}
+/// Luyện một bài của lớp: không tính giờ, không giới hạn lượt, không vào điểm của lớp. Bài đã đóng vẫn luyện được.
+pub async fn practise(State(app): State<App>, Student(s): Student, Path(id): Path<Uuid>) -> JsonRes {
+    ensure_not_in_exam(&app, s.id).await?;
+    let a: Option<(Uuid, Time, bool)> = sqlx::query_as("select s.exam_id, s.opens_at, s.shuffle from assignments s join classes c on c.id = s.class_id where s.id = $1 and not c.archived")
+        .bind(id).fetch_optional(&app.db).await?;
+    let (exam, opens, shuffle) = a.ok_or_else(not_found)?;
+    if Utc::now() < opens {
+        return Err(bad("Bài thi chưa mở"));
+    }
+    join(&app, id, s.id).await?;
+    create(&app, exam, Mode::Practice(id), s.id, shuffle, None).await
+}
+/// Làm bài của lớp nào thì có tên trong danh sách lớp đó.
+async fn join(app: &App, assignment: Uuid, student: Uuid) -> Res<()> {
+    sqlx::query("insert into class_members (class_id, student_id) select class_id, $2 from assignments where id = $1 on conflict do nothing").bind(assignment).bind(student).execute(&app.db).await?;
+    Ok(())
+}
+enum Mode {
+    Timed(Uuid),
+    Practice(Uuid),
+    /// Đề tự luyện riêng, không thuộc lớp nào
+    Own,
 }
 /// Lượt luyện tập cá nhân, không giới hạn số lần.
 pub async fn start_practice(app: &App, exam: Uuid, student: Uuid) -> JsonRes {
     let minutes: Option<Option<i32>> = sqlx::query_scalar("select duration_min from exams where id = $1 and owner_id = $2 and kind = 'practice'")
         .bind(exam).bind(student).fetch_optional(&app.db).await?;
     let minutes = minutes.ok_or_else(not_found)?;
-    create(app, exam, None, student, true, minutes.map(|m| Utc::now() + Duration::minutes(m as i64))).await
+    create(app, exam, Mode::Own, student, true, minutes.map(|m| Utc::now() + Duration::minutes(m as i64))).await
 }
-async fn create(app: &App, exam: Uuid, assignment: Option<Uuid>, student: Uuid, shuffle: bool, deadline: Option<Time>) -> JsonRes {
+async fn create(app: &App, exam: Uuid, mode: Mode, student: Uuid, shuffle: bool, deadline: Option<Time>) -> JsonRes {
+    let (assignment, practice_of) = match mode {
+        Mode::Timed(a) => (Some(a), None),
+        Mode::Practice(a) => (None, Some(a)),
+        Mode::Own => (None, None),
+    };
     let mut qs: Vec<(Uuid, String)> = sqlx::query_as("select id, kind from exam_questions where exam_id = $1 order by position").bind(exam).fetch_all(&app.db).await?;
     let layout: Vec<Slot> = {
         let mut rng = rand::rng();
@@ -98,20 +131,25 @@ async fn create(app: &App, exam: Uuid, assignment: Option<Uuid>, student: Uuid, 
             })
             .collect()
     };
-    let id: Option<Uuid> = sqlx::query_scalar("insert into attempts (assignment_id, exam_id, student_id, layout, deadline_at) values ($1,$2,$3,$4,$5) on conflict do nothing returning id")
-        .bind(assignment).bind(exam).bind(student).bind(Db(layout)).bind(deadline).fetch_optional(&app.db).await?;
+    let id: Option<Uuid> = sqlx::query_scalar("insert into attempts (assignment_id, practice_of, exam_id, student_id, layout, deadline_at) values ($1,$2,$3,$4,$5,$6) on conflict do nothing returning id")
+        .bind(assignment).bind(practice_of).bind(exam).bind(student).bind(Db(layout)).bind(deadline).fetch_optional(&app.db).await?;
     let id = match id {
-        Some(id) => id,
+        Some(id) => {
+            if let Some(end) = deadline {
+                session::open(app, id, student, end).await;
+            }
+            id
+        }
         // Bấm hai lần hoặc mở hai tab: dùng lại lượt vừa tạo.
-        None => sqlx::query_scalar("select id from attempts where assignment_id = $1 and student_id = $2 and submitted_at is null").bind(assignment).bind(student).fetch_one(&app.db).await?,
+        None => sqlx::query_scalar("select id from attempts where coalesce(assignment_id, practice_of) = $1 and (practice_of is not null) = $3 and student_id = $2 and submitted_at is null").bind(assignment.or(practice_of)).bind(student).bind(practice_of.is_some()).fetch_one(&app.db).await?,
     };
     Ok(Json(json!({ "id": id })))
 }
 
 /// `answers` quyết định có kèm đáp án và lời giải hay không.
 async fn render(app: &App, id: Uuid, answers: bool) -> Res<Value> {
-    let mut o = row!(&app.db, "select a.id, a.exam_id, a.assignment_id, e.title, e.kind, a.started_at, a.deadline_at, a.submitted_at, a.score, a.tab_leaves, u.name student, now() server_now,
-        s.show_answers, s.closes_at from attempts a join exams e on e.id = a.exam_id join users u on u.id = a.student_id left join assignments s on s.id = a.assignment_id where a.id = $1", id);
+    let mut o = row!(&app.db, "select a.id, a.exam_id, a.assignment_id, a.practice_of, e.title, e.kind, a.started_at, a.deadline_at, a.submitted_at, a.score, a.tab_leaves, u.name student, now() server_now,
+        s.show_answers, s.closes_at from attempts a join exams e on e.id = a.exam_id join users u on u.id = a.student_id left join assignments s on s.id = coalesce(a.assignment_id, a.practice_of) where a.id = $1", id);
     o["reviewable"] = json!(answers);
     if !answers && !o["submitted_at"].is_null() {
         return Ok(o);
@@ -218,6 +256,7 @@ pub async fn submit(State(app): State<App>, Student(s): Student, Path(id): Path<
     }
     close(&mut tx, id).await?;
     tx.commit().await?;
+    session::close(&app, id).await;
     Ok(Json(json!({})))
 }
 pub async fn leave_tab(State(app): State<App>, Student(s): Student, Path(id): Path<Uuid>) -> JsonRes {
@@ -249,19 +288,28 @@ async fn grade_attempt(db: &mut PgConnection, id: Uuid) -> Res<f64> {
         .bind(id).bind(ids).bind(earned).bind(correct).execute(db).await?;
     Ok(if total > 0.0 { (got / total * 1000.0).round() / 100.0 } else { 0.0 })
 }
-/// Nộp hộ các bài quá giờ. Gọi khi có người xem thay vì chạy định kỳ, để Neon còn được ngủ và không tốn giờ miễn phí.
+/// Nộp hộ các bài quá giờ. Gọi khi có người xem; giữa hai lần đó `session::watch` nộp đúng giờ nhờ Redis.
 pub async fn finalize_overdue(app: &App) -> Res<()> {
     let ids: Vec<Uuid> = sqlx::query_scalar("select id from attempts where submitted_at is null and deadline_at < now() - make_interval(secs => $1)")
-        .bind((GRACE_SECS + 5) as f64).fetch_all(&app.db).await?;
+        .bind(LATE_SECS as f64).fetch_all(&app.db).await?;
     for id in ids {
-        let mut tx = app.db.begin().await?;
-        let mine: Option<Uuid> = sqlx::query_scalar("select id from attempts where id = $1 and submitted_at is null for update skip locked").bind(id).fetch_optional(&mut *tx).await?;
-        if mine.is_some() {
-            close(&mut tx, id).await?;
-            tx.commit().await?;
-        }
+        finalize_one(app, id).await?;
     }
     Ok(())
+}
+/// Trả về false nếu bài đã nộp rồi hoặc vẫn còn giờ.
+pub async fn finalize_one(app: &App, id: Uuid) -> Res<bool> {
+    let mut tx = app.db.begin().await?;
+    let mine: Option<Uuid> = sqlx::query_scalar("select id from attempts where id = $1 and submitted_at is null and deadline_at < now() for update skip locked").bind(id).fetch_optional(&mut *tx).await?;
+    if mine.is_some() {
+        close(&mut tx, id).await?;
+        tx.commit().await?;
+    }
+    Ok(mine.is_some())
+}
+/// Các bài có tính giờ đang làm dở.
+pub async fn running(app: &App) -> Res<Vec<(Uuid, Uuid, Time)>> {
+    Ok(sqlx::query_as("select id, student_id, deadline_at from attempts where submitted_at is null and deadline_at is not null").fetch_all(&app.db).await?)
 }
 pub async fn regrade_exam(app: &App, exam: Uuid) -> Res<usize> {
     let ids: Vec<Uuid> = sqlx::query_scalar("select id from attempts where exam_id = $1 and submitted_at is not null").bind(exam).fetch_all(&app.db).await?;

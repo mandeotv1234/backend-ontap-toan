@@ -101,6 +101,7 @@ fn check_exam(b: &ExamIn) -> Res<()> {
 }
 pub async fn create(State(app): State<App>, Teacher(t): Teacher, Json(b): Json<ExamIn>) -> JsonRes {
     check_exam(&b)?;
+    t.check_grade(b.grade)?;
     let id: Uuid = sqlx::query_scalar("insert into exams (owner_id, title, description, grade, duration_min) values ($1,$2,$3,$4,$5) returning id")
         .bind(t.id).bind(b.title.trim()).bind(b.description).bind(b.grade).bind(b.duration_min).fetch_one(&app.db).await?;
     Ok(Json(json!({ "id": id })))
@@ -116,6 +117,7 @@ pub async fn info(State(app): State<App>, Teacher(t): Teacher, Path(id): Path<Uu
 }
 pub async fn update(State(app): State<App>, Teacher(t): Teacher, Path(id): Path<Uuid>, Json(b): Json<ExamIn>) -> JsonRes {
     check_exam(&b)?;
+    t.check_grade(b.grade)?;
     owns_exam(&app, id, t.id).await?;
     sqlx::query("update exams set title=$2, description=$3, grade=$4, duration_min=$5, updated_at=now() where id=$1")
         .bind(id).bind(b.title.trim()).bind(b.description).bind(b.grade).bind(b.duration_min).execute(&app.db).await?;
@@ -128,6 +130,8 @@ pub async fn delete(State(app): State<App>, Teacher(t): Teacher, Path(id): Path<
 }
 pub async fn duplicate(State(app): State<App>, Teacher(t): Teacher, Path(id): Path<Uuid>) -> JsonRes {
     owns_exam(&app, id, t.id).await?;
+    let grade: i32 = sqlx::query_scalar("select grade from exams where id = $1").bind(id).fetch_one(&app.db).await?;
+    t.check_grade(grade)?;
     let mut tx = app.db.begin().await?;
     let copy: Uuid = sqlx::query_scalar("insert into exams (owner_id, title, description, grade, duration_min) select owner_id, left(title, 188) || ' (bản sao)', description, grade, duration_min from exams where id=$1 returning id")
         .bind(id).fetch_one(&mut *tx).await?;
@@ -260,12 +264,14 @@ fn check_bank(b: &BankIn) -> Res<()> {
 }
 pub async fn bank_add(State(app): State<App>, Teacher(t): Teacher, Json(b): Json<BankIn>) -> JsonRes {
     check_bank(&b)?;
+    t.check_grade(b.grade)?;
     let id: Uuid = sqlx::query_scalar("insert into bank_questions (owner_id, kind, grade, topic, level, stem, options, answer, solution, is_public) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id")
         .bind(t.id).bind(&b.q.kind).bind(b.grade).bind(&b.q.topic).bind(&b.q.level).bind(&b.q.stem).bind(b.q.options_json()).bind(&b.q.answer).bind(&b.q.solution).bind(b.is_public).fetch_one(&app.db).await?;
     Ok(Json(json!({ "id": id })))
 }
 pub async fn bank_update(State(app): State<App>, Teacher(t): Teacher, Path(id): Path<Uuid>, Json(b): Json<BankIn>) -> JsonRes {
     check_bank(&b)?;
+    t.check_grade(b.grade)?;
     let done = sqlx::query("update bank_questions set kind=$3, grade=$4, topic=$5, level=$6, stem=$7, options=$8, answer=$9, solution=$10, is_public=$11 where id=$1 and owner_id=$2")
         .bind(id).bind(t.id).bind(&b.q.kind).bind(b.grade).bind(&b.q.topic).bind(&b.q.level).bind(&b.q.stem).bind(b.q.options_json()).bind(&b.q.answer).bind(&b.q.solution).bind(b.is_public).execute(&app.db).await?;
     if done.rows_affected() == 0 { Err(not_found()) } else { Ok(Json(json!({}))) }

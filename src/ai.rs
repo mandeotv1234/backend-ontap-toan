@@ -309,13 +309,16 @@ fn check_prompt(p: &str) -> Res<()> {
     Ok(())
 }
 fn exam_request(b: &GenerateIn) -> String {
-    let grade = b.grade.map_or(String::new(), |g| format!("Khối lớp: {g}\n"));
+    let grade = b.grade.map_or(String::new(), |g| format!("Khối lớp: {g} (bắt buộc, kể cả khi yêu cầu bên dưới nhắc tới lớp khác)\n"));
     format!("{grade}Yêu cầu của người ra đề:\n<yeu_cau>\n{}\n</yeu_cau>", b.prompt.trim())
 }
 /// Tạo đề mất vài phút nên chạy nền; trình duyệt hỏi lại trạng thái qua `job`.
-pub async fn generate(State(app): State<App>, user: User, Json(b): Json<GenerateIn>) -> JsonRes {
+pub async fn generate(State(app): State<App>, user: User, Json(mut b): Json<GenerateIn>) -> JsonRes {
     check_prompt(&b.prompt)?;
     let student = user.role == "student";
+    if !student {
+        b.grade = user.author_grade()?.or(b.grade);
+    }
     ensure_available(&app, student)?;
     if student {
         ensure_not_in_exam(&app, user.id).await?;
@@ -373,7 +376,7 @@ async fn build_exam(app: &App, job: Uuid, user: &User, b: &GenerateIn, student: 
         }
     }
     let note = if skipped.is_empty() { String::new() } else { format!("Đã bỏ {} câu AI tạo không đúng dạng.", skipped.len()) };
-    save_exam(app, user, &raw.title, &note, raw.grade, raw.duration_min, &questions, student).await.map_err(|e| e.1)
+    save_exam(app, user, &raw.title, &note, b.grade.unwrap_or(raw.grade), raw.duration_min, &questions, student).await.map_err(|e| e.1)
 }
 #[allow(clippy::too_many_arguments)]
 async fn save_exam(app: &App, user: &User, title: &str, note: &str, grade: i32, minutes: i32, questions: &[QuestionIn], practice: bool) -> Res<Uuid> {
@@ -446,6 +449,7 @@ pub struct OneIn {
 /// Trả về bản nháp một câu cho trình soạn, chưa ghi vào đề.
 pub async fn one_question(State(app): State<App>, Teacher(t): Teacher, Json(b): Json<OneIn>) -> JsonRes {
     check_prompt(&b.instruction)?;
+    t.check_grade(b.grade)?;
     ensure_available(&app, false)?;
     charge(&app, t.id, "question", limit(&app, "teacher_gen_daily").await?.saturating_mul(5)).await?;
     let base = b.base.map_or(String::new(), |q| format!("\n\nCâu hiện tại cần thay hoặc sửa:\n{}", json!({ "kind": q.kind, "topic": q.topic, "level": q.level, "stem": q.stem, "options": q.options, "answer": q.answer })));
@@ -467,8 +471,9 @@ pub async fn one_question(State(app): State<App>, Teacher(t): Teacher, Json(b): 
 
 // ---------- Cách dán thủ công ----------
 
-pub async fn manual_prompt(_: Teacher, Json(b): Json<GenerateIn>) -> JsonRes {
+pub async fn manual_prompt(Teacher(t): Teacher, Json(mut b): Json<GenerateIn>) -> JsonRes {
     check_prompt(&b.prompt)?;
+    b.grade = t.author_grade()?.or(b.grade);
     let shape = r#"{"title":"...","grade":12,"duration_min":45,"questions":[
  {"kind":"mcq","topic":"...","level":"NB","stem":"...","figure":null,"options":["...","...","...","..."],"solution":"...","correct_option":0},
  {"kind":"tf","topic":"...","level":"TH","stem":"...","options":["...","...","...","..."],"solution":"...","correct_statements":[true,false,true,false]},
@@ -481,6 +486,7 @@ pub struct ImportIn {
     exam_id: Option<Uuid>,
 }
 pub async fn import(State(app): State<App>, Teacher(t): Teacher, Json(b): Json<ImportIn>) -> JsonRes {
+    let grade = t.author_grade()?;
     let raw = parse_pasted(&b.text).map_err(bad)?;
     let (questions, skipped) = sort_out(raw.questions);
     if questions.is_empty() {
@@ -500,7 +506,7 @@ pub async fn import(State(app): State<App>, Teacher(t): Teacher, Json(b): Json<I
         tx.commit().await?;
         id
     } else {
-        save_exam(&app, &t, &raw.title, "", raw.grade, raw.duration_min, &questions, false).await?
+        save_exam(&app, &t, &raw.title, "", grade.unwrap_or(raw.grade), raw.duration_min, &questions, false).await?
     };
     Ok(Json(json!({ "id": id, "added": questions.len(), "skipped": skipped })))
 }

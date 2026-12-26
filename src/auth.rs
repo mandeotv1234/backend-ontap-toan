@@ -22,7 +22,24 @@ pub struct User {
     pub email: String,
     pub name: String,
     pub role: String,
+    /// Học sinh: khối tự khai. Giáo viên: khối của lớp phụ trách, để trống nếu chưa được phân lớp.
     pub grade: Option<i32>,
+}
+impl User {
+    /// Mỗi giáo viên chỉ ra đề cho khối của lớp mình; quản trị viên không phụ trách lớp thì không bị giới hạn.
+    pub fn check_grade(&self, grade: i32) -> Res<()> {
+        match self.author_grade()? {
+            Some(mine) if mine != grade => Err(forbidden(&format!("Thầy cô phụ trách lớp {mine} nên chỉ tạo được đề lớp {mine}"))),
+            _ => Ok(()),
+        }
+    }
+    /// Khối bắt buộc khi ra đề, None là tự do.
+    pub fn author_grade(&self) -> Res<Option<i32>> {
+        if self.grade.is_none() && self.role == "teacher" {
+            return Err(forbidden("Tài khoản chưa được phân lớp, hãy báo quản trị viên"));
+        }
+        Ok(self.grade)
+    }
 }
 /// Giáo viên hoặc quản trị. Quyền trên từng lớp/đề vẫn phải kiểm tra owner_id trong câu SQL.
 pub struct Teacher(pub User);
@@ -34,7 +51,7 @@ impl FromRequestParts<App> for User {
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Res<Self> {
         let expired = || AppError(StatusCode::UNAUTHORIZED, "Vui lòng đăng nhập".into());
         let token = session_token(&parts.headers).ok_or_else(expired)?;
-        sqlx::query_as("select u.id, email, name, role, grade from sessions s join users u on u.id = s.user_id where token_hash = $1 and expires_at > now() and active")
+        sqlx::query_as("select u.id, email, name, role, work_grade(u) grade from sessions s join users u on u.id = s.user_id where token_hash = $1 and expires_at > now() and active")
             .bind(digest(&token)).fetch_optional(&app.db).await?.ok_or_else(expired)
     }
 }
@@ -217,7 +234,7 @@ pub async fn login(State(app): State<App>, Json(b): Json<Login>) -> Res<Response
         ));
     };
     app.login_fails.lock().unwrap().remove(&email);
-    let user = sqlx::query_as("select id, email, name, role, grade from users where id = $1")
+    let user = sqlx::query_as("select id, email, name, role, work_grade(u) grade from users u where id = $1")
         .bind(id)
         .fetch_one(&app.db)
         .await?;

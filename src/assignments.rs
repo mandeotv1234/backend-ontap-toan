@@ -43,12 +43,19 @@ pub async fn create(State(app): State<App>, Teacher(t): Teacher, Path(exam): Pat
     if b.class_ids.is_empty() {
         return Err(bad("Hãy chọn ít nhất một lớp"));
     }
-    let status: String = sqlx::query_scalar("select status from exams where id = $1").bind(exam).fetch_one(&app.db).await?;
+    let (status, grade, minutes): (String, i32, Option<i32>) = sqlx::query_as("select status, grade, duration_min from exams where id = $1").bind(exam).fetch_one(&app.db).await?;
     if status != "published" {
         return Err(bad("Cần duyệt đề trước khi giao"));
     }
+    if minutes.is_none() {
+        return Err(bad("Hãy đặt thời gian làm bài cho đề trước khi giao, để học sinh thi có tính giờ"));
+    }
     for c in &b.class_ids {
         owns_class(&app, *c, t.id).await?;
+    }
+    let fits: bool = sqlx::query_scalar("select bool_and(grade = $2) from classes where id = any($1)").bind(&b.class_ids).bind(grade).fetch_one(&app.db).await?;
+    if !fits {
+        return Err(bad(format!("Đề lớp {grade} chỉ giao được cho lớp khối {grade}")));
     }
     sqlx::query("insert into assignments (exam_id, class_id, opens_at, closes_at, max_attempts, shuffle, show_answers) select $1, c, coalesce($3, now()), $4, $5, $6, $7 from unnest($2::uuid[]) c")
         .bind(exam).bind(b.class_ids).bind(b.opens_at).bind(b.closes_at).bind(b.max_attempts).bind(b.shuffle).bind(b.show_answers).execute(&app.db).await?;
@@ -63,7 +70,7 @@ pub async fn update(State(app): State<App>, Teacher(t): Teacher, Path(id): Path<
 }
 pub async fn delete(State(app): State<App>, Teacher(t): Teacher, Path(id): Path<Uuid>) -> JsonRes {
     owns(&app, id, t.id).await?;
-    let done = sqlx::query("delete from assignments where id = $1 and not exists (select 1 from attempts where assignment_id = $1)").bind(id).execute(&app.db).await?;
+    let done = sqlx::query("delete from assignments where id = $1 and not exists (select 1 from attempts where $1 in (assignment_id, practice_of))").bind(id).execute(&app.db).await?;
     if done.rows_affected() == 0 { Err(conflict("Đã có học sinh làm bài nên không thể xóa. Hãy đổi giờ đóng để kết thúc.")) } else { Ok(Json(json!({}))) }
 }
 /// Thống kê một lần giao bài: từng em, phổ điểm, từng câu, từng chuyên đề.

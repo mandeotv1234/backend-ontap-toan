@@ -11,6 +11,7 @@ mod exams;
 mod grading;
 mod images;
 mod practice;
+mod session;
 mod stats;
 
 use axum::{
@@ -44,6 +45,7 @@ pub struct App {
     pub login_fails: Arc<Mutex<HashMap<String, (u32, Instant)>>>,
     pub dummy_hash: String,
     pub cookie_secure: bool,
+    pub sessions: Option<session::Sessions>,
 }
 
 impl App {
@@ -63,6 +65,8 @@ async fn main() {
         // Không in nội dung dòng lỗi vì có thể chứa mật khẩu.
         panic!("File .env sai cú pháp, giá trị có khoảng trắng phải đặt trong ngoặc kép");
     }
+    // Cây thư viện có cả ring lẫn aws-lc nên rustls không tự chọn được, kết nối Redis sẽ sập nếu thiếu dòng này.
+    rustls::crypto::aws_lc_rs::default_provider().install_default().expect("rustls");
     tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).init();
     let url = var("DATABASE_URL").expect("Thiếu DATABASE_URL, xem backend/.env.example");
     let db = PgPoolOptions::new()
@@ -91,6 +95,7 @@ async fn main() {
         login_fails: Default::default(),
         dummy_hash: String::new(),
         cookie_secure: var("COOKIE_SECURE").as_deref() != Some("false"),
+        sessions: var("REDIS_URL").map(|r| session::Sessions::new(&r, &url).expect("REDIS_URL không đúng dạng rediss://default:MAT_KHAU@MAY_CHU:6379")),
     };
     app.dummy_hash = auth::hash_password(&app, "khong-co-tai-khoan".into()).await.map_err(|e| e.1).expect("argon2");
     let admin = auth::bootstrap_admin(&app).await.map_err(|e| e.1).expect("Không tạo được tài khoản quản trị");
@@ -99,6 +104,8 @@ async fn main() {
     }
     // Đề đang tạo dở khi máy chủ tắt sẽ không bao giờ xong.
     sqlx::query("update ai_jobs set status = 'failed', error = 'Máy chủ vừa khởi động lại, hãy tạo lại đề' where status = 'running' and runner = $1").bind(app.runner()).execute(&app.db).await.expect("ai_jobs");
+
+    tokio::spawn(session::watch(app.clone()));
 
     let port = var("PORT").and_then(|p| p.parse().ok()).unwrap_or(8080);
     // Claude Code dùng tài khoản riêng của thầy nên không mở cho máy khác gọi vào.
@@ -123,13 +130,15 @@ fn router(app: App) -> Router {
         .route("/me/password", put(auth::change_password))
         .route("/admin/users", get(admin::users).post(admin::create_user))
         .route("/admin/users/{id}", put(admin::edit_user))
+        .route("/admin/classes", get(admin::classes))
+        .route("/admin/classes/{id}", put(admin::set_class_teacher))
         .route("/admin/overview", get(admin::overview))
         .route("/admin/settings", put(admin::save_settings))
         .route("/teacher/home", get(stats::teacher_home))
         .route("/teacher/students/{id}", get(stats::of_student))
         .route("/teacher/attempts/{id}", get(attempts::teacher_view))
-        .route("/classes", get(classes::list).post(classes::create))
-        .route("/classes/{id}", get(classes::info).put(classes::update))
+        .route("/classes", get(classes::list))
+        .route("/classes/{id}", get(classes::info))
         .route("/classes/{id}/members/{student}", delete(classes::remove_member))
         .route("/bank", get(exams::bank).post(exams::bank_add))
         .route("/bank/{id}", put(exams::bank_update).delete(exams::bank_delete))
@@ -146,9 +155,10 @@ fn router(app: App) -> Router {
         .route("/exams/{id}/questions/{qid}", put(exams::update_question).delete(exams::delete_question))
         .route("/exams/{id}/questions/{qid}/confirm", post(exams::confirm_question))
         .route("/assignments/{id}", get(assignments::results).put(assignments::update).delete(assignments::delete))
-        .route("/student/classes", get(classes::mine).post(classes::join))
+        .route("/student/classes", get(classes::mine))
         .route("/student/assignments", get(attempts::assignments))
         .route("/student/assignments/{id}/start", post(attempts::start))
+        .route("/student/assignments/{id}/practice", post(attempts::practise))
         .route("/student/history", get(attempts::history))
         .route("/student/stats", get(stats::mine))
         .route("/student/mistakes", get(practice::mistakes).post(practice::retry))

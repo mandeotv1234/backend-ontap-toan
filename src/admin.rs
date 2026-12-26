@@ -65,10 +65,33 @@ pub async fn edit_user(
     if done.rows_affected() == 0 {
         return Err(not_found());
     }
+    // Người thôi dạy thì lớp chờ giáo viên mới.
+    sqlx::query("update classes set teacher_id = null where teacher_id = $1 and exists (select 1 from users where id = $1 and (role = 'student' or not active))").bind(id).execute(&app.db).await?;
     if let Some(p) = b.password {
         set_password(&app, id, p, None).await?;
     }
     Ok(Json(json!({})))
+}
+pub async fn classes(State(app): State<App>, _: Admin) -> JsonRes {
+    let classes = rows!(&app.db, "select id, name, grade, teacher_id from classes where not archived order by grade, name");
+    let teachers = rows!(&app.db, "select id, name, email from users where role <> 'student' and active order by role desc, name");
+    Ok(Json(json!({ "classes": classes, "teachers": teachers })))
+}
+#[derive(Deserialize)]
+pub struct ClassTeacher {
+    teacher_id: Option<Uuid>,
+}
+/// Mỗi giáo viên chỉ phụ trách một lớp: chọn người đang dạy lớp khác thì hai lớp đổi giáo viên cho nhau.
+pub async fn set_class_teacher(State(app): State<App>, _: Admin, Path(id): Path<Uuid>, Json(b): Json<ClassTeacher>) -> JsonRes {
+    if let Some(t) = b.teacher_id {
+        let ok: bool = sqlx::query_scalar("select exists(select 1 from users where id = $1 and role <> 'student' and active)").bind(t).fetch_one(&app.db).await?;
+        if !ok {
+            return Err(bad("Tài khoản này không phải giáo viên"));
+        }
+    }
+    let done = sqlx::query("update classes c set teacher_id = case when c.id = $1 then $2 else (select teacher_id from classes where id = $1) end where c.id = $1 or c.teacher_id = $2")
+        .bind(id).bind(b.teacher_id).execute(&app.db).await?;
+    if done.rows_affected() == 0 { Err(not_found()) } else { Ok(Json(json!({}))) }
 }
 pub async fn overview(State(app): State<App>, _: Admin) -> JsonRes {
     let mut o = row!(
