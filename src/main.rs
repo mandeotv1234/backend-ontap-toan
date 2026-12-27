@@ -11,6 +11,7 @@ mod exams;
 mod feedback;
 mod grading;
 mod images;
+mod mail;
 mod practice;
 mod session;
 mod stats;
@@ -47,6 +48,7 @@ pub struct App {
     pub dummy_hash: String,
     pub cookie_secure: bool,
     pub sessions: Option<session::Sessions>,
+    pub mail: Option<mail::Mailer>,
 }
 
 impl App {
@@ -97,6 +99,7 @@ async fn main() {
         dummy_hash: String::new(),
         cookie_secure: var("COOKIE_SECURE").as_deref() != Some("false"),
         sessions: var("REDIS_URL").map(|r| session::Sessions::new(&r, &url).expect("REDIS_URL không đúng dạng rediss://default:MAT_KHAU@MAY_CHU:6379")),
+        mail: var("SMTP_PASSWORD").map(|p| mail::Mailer::new(&p, &var("APP_URL").unwrap_or("https://frontend-ontap-toan.vercel.app".into()))),
     };
     app.dummy_hash = auth::hash_password(&app, "khong-co-tai-khoan".into()).await.map_err(|e| e.1).expect("argon2");
     let admin = auth::bootstrap_admin(&app).await.map_err(|e| e.1).expect("Không tạo được tài khoản quản trị");
@@ -132,6 +135,8 @@ fn router(app: App) -> Router {
         .route("/admin/users", get(admin::users).post(admin::create_user))
         .route("/admin/users/{id}", put(admin::edit_user))
         .route("/admin/users/{id}/decision", post(admin::decide))
+        .route("/admin/mail-test", post(mail::test))
+        .route("/cron/streaks", post(mail::streaks))
         .route("/admin/classes", get(admin::classes))
         .route("/admin/classes/{id}", put(admin::set_class_teacher))
         .route("/admin/overview", get(admin::overview))

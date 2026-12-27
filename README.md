@@ -22,6 +22,17 @@ Gói miễn phí ngủ sau 15 phút không có người dùng, lần mở đầu
 
 `REDIS_URL` (Upstash, dạng `rediss://default:MAT_KHAU@MAY_CHU:6379`, hai chữ s) giữ phiên thi có tính giờ để bài tự nộp khi hết giờ dù học sinh đã tắt máy. Bỏ trống thì web vẫn chạy.
 
+## Gửi email
+
+Thư báo quản trị viên khi có người đăng ký, và thư nhắc học sinh khi chuỗi từ 2 ngày bị đứt. Render gói miễn phí chặn cổng SMTP, nên máy chủ này soạn thư rồi nhờ hàm `api/gui-mail` ở repo giao diện (chạy trên Vercel) gửi qua Gmail.
+
+1. Tài khoản Google: bật xác minh hai bước, vào https://myaccount.google.com/apppasswords tạo mật khẩu ứng dụng.
+2. Vercel: đặt `SMTP_EMAIL` và `SMTP_PASSWORD`, rồi **Redeploy**.
+3. Render: đặt `SMTP_PASSWORD` giống hệt.
+4. Vào web bằng tài khoản quản trị, **Cài đặt** > **Gửi thư thử**.
+
+Vercel gọi `api/nhac-chuoi` mỗi ngày trong khoảng 17 đến 18 giờ. `APP_URL` chỉ cần đặt khi đổi tên miền giao diện.
+
 ## Cập nhật cơ sở dữ liệu
 
 Dùng migration của SQLx. Mỗi lần backend khởi động (cả khi deploy), các file chưa chạy trong `migrations/` được chạy lần lượt rồi web mới mở. File đã chạy được ghi nhớ trong bảng `_sqlx_migrations`.

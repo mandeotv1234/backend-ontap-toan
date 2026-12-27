@@ -24,6 +24,8 @@ pub struct User {
     pub role: String,
     /// Học sinh: khối tự khai. Giáo viên: khối của lớp phụ trách, để trống nếu chưa được phân lớp.
     pub grade: Option<i32>,
+    /// Học sinh muốn nhận thư nhắc khi mất chuỗi ngày học.
+    pub streak_mail: bool,
     /// Đã quá một phút chưa ghi lại lần hoạt động cuối.
     #[serde(skip)]
     #[sqlx(default)]
@@ -55,7 +57,7 @@ impl FromRequestParts<App> for User {
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Res<Self> {
         let expired = || AppError(StatusCode::UNAUTHORIZED, "Vui lòng đăng nhập".into());
         let token = session_token(&parts.headers).ok_or_else(expired)?;
-        let user: User = sqlx::query_as("select u.id, email, name, role, work_grade(u) grade, coalesce(last_seen_at < now() - interval '1 minute', true) stale from sessions s join users u on u.id = s.user_id where token_hash = $1 and expires_at > now() and active and not pending")
+        let user: User = sqlx::query_as("select u.id, email, name, role, work_grade(u) grade, streak_mail, coalesce(last_seen_at < now() - interval '1 minute', true) stale from sessions s join users u on u.id = s.user_id where token_hash = $1 and expires_at > now() and active and not pending")
             .bind(digest(&token)).fetch_optional(&app.db).await?.ok_or_else(expired)?;
         if user.stale {
             let (db, id) = (app.db.clone(), user.id);
@@ -169,7 +171,7 @@ pub async fn insert_user(
         return Err(bad("Khối lớp phải là 10, 11 hoặc 12"));
     }
     let hash = hash_password(app, password).await?;
-    sqlx::query_as("insert into users (email, name, password_hash, role, grade, pending) values ($1,$2,$3,$4,$5,$6) on conflict (email) do nothing returning id, email, name, role, grade")
+    sqlx::query_as("insert into users (email, name, password_hash, role, grade, pending) values ($1,$2,$3,$4,$5,$6) on conflict (email) do nothing returning id, email, name, role, grade, streak_mail")
         .bind(email).bind(name).bind(hash).bind(role).bind(grade).bind(pending).fetch_optional(&app.db).await?
         .ok_or_else(|| conflict("Email này đã được đăng ký"))
 }
@@ -207,10 +209,12 @@ pub struct Register {
 /// Học sinh đăng ký xong là vào học. Giáo viên chỉ gửi yêu cầu, chưa có phiên đăng nhập cho tới khi quản trị viên duyệt.
 pub async fn register(State(app): State<App>, Json(b): Json<Register>) -> Res<Response> {
     if b.role == "teacher" {
-        insert_user(&app, &b.email, &b.name, b.password, "teacher", b.grade, true).await?;
+        let u = insert_user(&app, &b.email, &b.name, b.password, "teacher", b.grade, true).await?;
+        crate::mail::signed_up(&app, u.name, u.email, true, u.grade);
         return Ok(Json(json!({ "pending": true })).into_response());
     }
     let user = insert_user(&app, &b.email, &b.name, b.password, "student", b.grade, false).await?;
+    crate::mail::signed_up(&app, user.name.clone(), user.email.clone(), false, user.grade);
     open_session(&app, user).await
 }
 
@@ -259,7 +263,7 @@ pub async fn login(State(app): State<App>, Json(b): Json<Login>) -> Res<Response
     if pending {
         return Err(forbidden("Tài khoản giáo viên đang chờ quản trị viên duyệt, duyệt xong là đăng nhập được"));
     }
-    let user = sqlx::query_as("select id, email, name, role, work_grade(u) grade from users u where id = $1")
+    let user = sqlx::query_as("select id, email, name, role, work_grade(u) grade, streak_mail from users u where id = $1")
         .bind(id)
         .fetch_one(&app.db)
         .await?;
@@ -285,16 +289,19 @@ pub async fn me(user: User) -> Json<User> {
 pub struct Profile {
     name: String,
     grade: Option<i32>,
+    /// Không gửi thì giữ nguyên.
+    streak_mail: Option<bool>,
 }
 pub async fn update_me(State(app): State<App>, user: User, Json(b): Json<Profile>) -> JsonRes {
     let (_, name) = check_identity(&user.email, &b.name)?;
     if b.grade.is_some_and(|g| !(10..=12).contains(&g)) {
         return Err(bad("Khối lớp phải là 10, 11 hoặc 12"));
     }
-    sqlx::query("update users set name = $2, grade = $3 where id = $1")
+    sqlx::query("update users set name = $2, grade = $3, streak_mail = coalesce($4, streak_mail) where id = $1")
         .bind(user.id)
         .bind(name)
         .bind(b.grade)
+        .bind(b.streak_mail)
         .execute(&app.db)
         .await?;
     Ok(Json(json!({})))
@@ -336,12 +343,12 @@ pub async fn set_password(app: &App, id: Uuid, password: String, keep: Option<St
         .await?;
     Ok(())
 }
+/// ADMIN_EMAIL chỉ dùng khi chưa có quản trị viên nào. Đổi email của quản trị viên rồi thì không được tạo lại người cũ.
 pub async fn bootstrap_admin(app: &App) -> Res<Option<Uuid>> {
     let var = |k| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
     if let (Some(email), Some(password)) = (var("ADMIN_EMAIL"), var("ADMIN_PASSWORD")) {
         let exists: bool =
-            sqlx::query_scalar("select exists(select 1 from users where email = lower(trim($1)))")
-                .bind(&email)
+            sqlx::query_scalar("select exists(select 1 from users where role = 'admin' and active)")
                 .fetch_one(&app.db)
                 .await?;
         if !exists {

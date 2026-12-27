@@ -14,6 +14,9 @@ services:
         sync: false
       - key: REDIS_URL
         sync: false
+      # Mật khẩu ứng dụng Gmail, đặt giống hệt trên Vercel. Để trống thì tắt gửi thư
+      - key: SMTP_PASSWORD
+        sync: false
       # Dùng key Anthropic, hoặc cặp AUTH_TOKEN + BASE_URL của một cổng tương thích
       - key: ANTHROPIC_API_KEY
         sync: false
