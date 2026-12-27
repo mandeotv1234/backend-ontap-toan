@@ -81,7 +81,7 @@ await admin.put(`/admin/classes/${cls11}`, { teacher_id: ids.t1 })
 await admin.put(`/admin/classes/${cls}`, { teacher_id: ids.t1 }) // đổi chéo
 assert.equal((await room(11)).teacher_id, ids.t2)
 assert.equal((await t1.get('/me')).grade, 12)
-assert.deepEqual((await s1.get('/student/classes')).map((c) => c.name), ['10A', '11A', '12A'])
+assert.deepEqual((await s1.get('/student/classes')).map((c) => c.name), ['12A'])
 for (const [p, b] of [['/exams', { title: 'x' }], ['/ai/question', { instruction: 'một câu đạo hàm' }]]) await t1.post(p, { ...b, grade: 11 }, 403)
 await t1.post('/bank', { kind: 'short', topic: 'x', level: 'NB', stem: 'x', answer: '1', grade: 10 }, 403)
 await t2.get(`/classes/${cls}`, 404)
@@ -104,6 +104,13 @@ step('mỗi giáo viên một lớp, chỉ ra đề khối mình; soạn, duyệ
 
 const asg = (await t1.get(`/exams/${exam}`)).assignments[0].id
 assert((await s1.get('/student/assignments')).some((a) => a.id === asg && a.class_id === cls))
+// Học sinh khối khác không thấy lớp, không thấy bài, gọi thẳng cũng không vào được
+const s11 = new Client()
+await s11.post('/auth/register', { email: `s11.${run}@test.vn`, name: 'Học sinh khối 11', password: 'Matkhau@123', grade: 11 })
+assert.deepEqual((await s11.get('/student/classes')).map((c) => c.name), ['11A'])
+assert(!(await s11.get('/student/assignments')).some((a) => a.id === asg))
+for (const how of ['start', 'practice']) await s11.post(`/student/assignments/${asg}/${how}`, {}, 404)
+step('học sinh chỉ thấy lớp và bài của khối mình')
 // Luyện trước: không giờ, không lộ đáp án vì thầy đặt hiện sau khi đóng, không vào kết quả lớp
 const [{ id: free }, { id: free2 }] = await Promise.all([s1.post(`/student/assignments/${asg}/practice`), s1.post(`/student/assignments/${asg}/practice`)])
 assert.equal(free, free2)
@@ -120,6 +127,11 @@ const live = (await admin.get('/admin/overview')).live.find((x) => x.id === att)
 assert(live?.timed && live.deadline_at && live.questions > 0 && live.class_name === '12A', JSON.stringify(live))
 assert.equal((await admin.get(`/admin/users?show=doing&q=s1.${run}`)).items[0].doing, live.title)
 assert.equal(att, same)
+// Đổi khối giữa chừng vẫn thi tiếp được bài đang dở
+await s1.put('/me', { name: 'Học sinh s1', grade: 11 })
+assert.equal((await s1.get('/student/assignments')).find((a) => a.id === asg).open_id, att)
+assert.equal((await s1.post(`/student/assignments/${asg}/start`, {})).id, att)
+await s1.put('/me', { name: 'Học sinh s1', grade: 12 })
 let v = await s1.get(`/attempts/${att}`)
 assert.equal(v.questions.length, 3)
 assert(Math.abs(Date.parse(v.deadline_at) - Date.parse(v.started_at) - 45 * 60e3) < 2000)

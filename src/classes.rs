@@ -39,10 +39,10 @@ pub async fn remove_member(
     Ok(Json(json!({})))
 }
 
-/// Học sinh nào cũng thấy đủ các lớp, không cần mã.
-pub async fn mine(State(app): State<App>, _: Student) -> JsonRes {
+/// Học sinh thấy các lớp thuộc khối của mình, không cần mã.
+pub async fn mine(State(app): State<App>, Student(s): Student) -> JsonRes {
     Ok(Json(rows!(&app.db, "select c.id, c.name, c.grade, u.name teacher, (select count(*) from assignments where class_id = c.id) exams
-        from classes c left join users u on u.id = c.teacher_id where not c.archived order by c.grade, c.name")))
+        from classes c left join users u on u.id = c.teacher_id where not c.archived and c.grade = $1 order by c.name", s.grade)))
 }
 pub async fn info(State(app): State<App>, Teacher(t): Teacher, Path(id): Path<Uuid>) -> JsonRes {
     owns_class(&app, id, t.id).await?;

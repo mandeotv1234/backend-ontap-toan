@@ -24,7 +24,7 @@ const GRACE_SECS: i64 = 10;
 pub const LATE_SECS: i64 = GRACE_SECS + 5;
 
 type Time = DateTime<Utc>;
-type Rules = (Uuid, Time, Option<Time>, i32, bool, Option<i32>);
+type Rules = (Uuid, Time, Option<Time>, i32, bool, Option<i32>, i32);
 type OpenAttempt = (Option<Time>, Option<Time>, Db<Vec<Slot>>);
 
 /// Thứ tự câu và phương án mà riêng lượt làm này nhìn thấy.
@@ -34,6 +34,7 @@ struct Slot {
     perm: Vec<usize>,
 }
 
+/// Chỉ bài của khối mình. Bài đang thi dở thì vẫn hiện dù vừa đổi khối, vì đồng hồ còn chạy.
 pub async fn assignments(State(app): State<App>, Student(s): Student) -> JsonRes {
     finalize_overdue(&app).await?;
     Ok(Json(rows!(&app.db, "select s.id, e.title, e.grade, e.category, e.duration_min, c.id class_id, c.name class_name, u.name teacher, s.opens_at, s.closes_at, s.max_attempts, s.show_answers,
@@ -43,7 +44,7 @@ pub async fn assignments(State(app): State<App>, Student(s): Student) -> JsonRes
             from attempts where assignment_id = s.id and student_id = $1) x on true
         left join lateral (select count(submitted_at) practiced, (array_agg(id) filter (where submitted_at is null))[1] practice_id from attempts where practice_of = s.id and student_id = $1) p on true
         left join lateral (select count(*) done, (array_agg(id order by submitted_at desc))[1] last_id from attempts where s.id in (assignment_id, practice_of) and student_id = $1 and submitted_at is not null) h on true
-        where not c.archived order by s.closes_at nulls last, s.created_at desc", s.id)))
+        where not c.archived and (c.grade = $2 or x.open_id is not null) order by s.closes_at nulls last, s.created_at desc", s.id, s.grade)))
 }
 pub async fn history(State(app): State<App>, Student(s): Student) -> JsonRes {
     Ok(Json(rows!(&app.db, "select a.id, a.exam_id, e.title, e.grade, e.kind, a.started_at, a.submitted_at, a.score, a.practice_of is not null class_practice, attempt_reviewable(a) reviewable
@@ -53,13 +54,16 @@ pub async fn history(State(app): State<App>, Student(s): Student) -> JsonRes {
 pub async fn start(State(app): State<App>, Student(s): Student, Path(id): Path<Uuid>) -> JsonRes {
     finalize_overdue(&app).await?;
     let a: Option<Rules> = sqlx::query_as(
-        "select s.exam_id, s.opens_at, s.closes_at, s.max_attempts, s.shuffle, e.duration_min from assignments s join exams e on e.id = s.exam_id join classes c on c.id = s.class_id where s.id = $1 and not c.archived")
+        "select s.exam_id, s.opens_at, s.closes_at, s.max_attempts, s.shuffle, e.duration_min, c.grade from assignments s join exams e on e.id = s.exam_id join classes c on c.id = s.class_id where s.id = $1 and not c.archived")
         .bind(id).fetch_optional(&app.db).await?;
-    let (exam, opens, closes, max, shuffle, minutes) = a.ok_or_else(not_found)?;
+    let (exam, opens, closes, max, shuffle, minutes, grade) = a.ok_or_else(not_found)?;
     let open: Option<Uuid> = sqlx::query_scalar("select id from attempts where assignment_id = $1 and student_id = $2 and submitted_at is null")
         .bind(id).bind(s.id).fetch_optional(&app.db).await?;
     if let Some(open) = open {
         return Ok(Json(json!({ "id": open })));
+    }
+    if s.grade != Some(grade) {
+        return Err(not_found());
     }
     let now = Utc::now();
     if now < opens {
@@ -81,8 +85,8 @@ pub async fn start(State(app): State<App>, Student(s): Student, Path(id): Path<U
 /// Luyện một bài của lớp: không tính giờ, không giới hạn lượt, không vào điểm của lớp. Bài đã đóng vẫn luyện được.
 pub async fn practise(State(app): State<App>, Student(s): Student, Path(id): Path<Uuid>) -> JsonRes {
     ensure_not_in_exam(&app, s.id).await?;
-    let a: Option<(Uuid, Time, bool)> = sqlx::query_as("select s.exam_id, s.opens_at, s.shuffle from assignments s join classes c on c.id = s.class_id where s.id = $1 and not c.archived")
-        .bind(id).fetch_optional(&app.db).await?;
+    let a: Option<(Uuid, Time, bool)> = sqlx::query_as("select s.exam_id, s.opens_at, s.shuffle from assignments s join classes c on c.id = s.class_id where s.id = $1 and not c.archived and c.grade = $2")
+        .bind(id).bind(s.grade).fetch_optional(&app.db).await?;
     let (exam, opens, shuffle) = a.ok_or_else(not_found)?;
     if Utc::now() < opens {
         return Err(bad("Bài thi chưa mở"));
