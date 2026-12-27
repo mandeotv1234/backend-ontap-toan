@@ -37,9 +37,9 @@ struct Slot {
 /// Chỉ bài của khối mình. Bài đang thi dở thì vẫn hiện dù vừa đổi khối, vì đồng hồ còn chạy.
 pub async fn assignments(State(app): State<App>, Student(s): Student) -> JsonRes {
     finalize_overdue(&app).await?;
-    Ok(Json(rows!(&app.db, "select s.id, e.title, e.grade, e.category, e.duration_min, c.id class_id, c.name class_name, u.name teacher, s.opens_at, s.closes_at, s.max_attempts, s.show_answers,
+    Ok(Json(rows!(&app.db, "select s.id, e.title, e.grade, e.category, e.duration_min, c.id class_id, c.name class_name, s.opens_at, s.closes_at, s.max_attempts, s.show_answers,
         (select count(*) from exam_questions where exam_id = e.id) questions, x.used, x.best, x.open_id, p.practiced, p.practice_id, h.done, h.last_id
-        from classes c join assignments s on s.class_id = c.id left join users u on u.id = c.teacher_id join exams e on e.id = s.exam_id
+        from classes c join assignments s on s.class_id = c.id join exams e on e.id = s.exam_id
         left join lateral (select count(*) used, max(score) best, (array_agg(id) filter (where submitted_at is null))[1] open_id
             from attempts where assignment_id = s.id and student_id = $1) x on true
         left join lateral (select count(submitted_at) practiced, (array_agg(id) filter (where submitted_at is null))[1] practice_id from attempts where practice_of = s.id and student_id = $1) p on true
@@ -200,7 +200,7 @@ pub async fn view(State(app): State<App>, Student(s): Student, Path(id): Path<Uu
     Ok(Json(render(&app, id, reviewable.ok_or_else(not_found)?, false).await?))
 }
 pub async fn teacher_view(State(app): State<App>, Teacher(t): Teacher, Path(id): Path<Uuid>) -> JsonRes {
-    let ok: bool = sqlx::query_scalar("select exists(select 1 from attempts a join assignments s on s.id = a.assignment_id join classes c on c.id = s.class_id where a.id = $1 and c.teacher_id = $2 and a.submitted_at is not null)")
+    let ok: bool = sqlx::query_scalar("select exists(select 1 from attempts a join assignments s on s.id = a.assignment_id join classes c on c.id = s.class_id where a.id = $1 and c.id in (select class_id from class_teachers where teacher_id = $2) and a.submitted_at is not null)")
         .bind(id).bind(t.id).fetch_one(&app.db).await?;
     if !ok {
         return Err(not_found());

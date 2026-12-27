@@ -33,7 +33,7 @@ fn check(b: &AssignIn) -> Res<()> {
     Ok(())
 }
 async fn owns(app: &App, id: Uuid, teacher: Uuid) -> Res<()> {
-    let ok: bool = sqlx::query_scalar("select exists(select 1 from assignments s join classes c on c.id = s.class_id where s.id = $1 and c.teacher_id = $2)")
+    let ok: bool = sqlx::query_scalar("select exists(select 1 from assignments s join classes c on c.id = s.class_id where s.id = $1 and c.id in (select class_id from class_teachers where teacher_id = $2))")
         .bind(id).bind(teacher).fetch_one(&app.db).await?;
     if ok { Ok(()) } else { Err(not_found()) }
 }
@@ -77,8 +77,8 @@ pub async fn delete(State(app): State<App>, Teacher(t): Teacher, Path(id): Path<
 pub async fn results(State(app): State<App>, Teacher(t): Teacher, Path(id): Path<Uuid>) -> JsonRes {
     owns(&app, id, t.id).await?;
     finalize_overdue(&app).await?;
-    let mut o = row!(&app.db, "select s.id, s.opens_at, s.closes_at, s.max_attempts, s.shuffle, s.show_answers, e.id exam_id, e.title, e.duration_min, c.id class_id, c.name class_name
-        from assignments s join exams e on e.id = s.exam_id join classes c on c.id = s.class_id where s.id = $1", id);
+    let mut o = row!(&app.db, "select s.id, s.opens_at, s.closes_at, s.max_attempts, s.shuffle, s.show_answers, e.id exam_id, e.title, e.duration_min, c.id class_id, c.name class_name, u.name author, e.owner_id = $2 mine
+        from assignments s join exams e on e.id = s.exam_id join users u on u.id = e.owner_id join classes c on c.id = s.class_id where s.id = $1", id, t.id);
     o["students"] = rows!(&app.db, "select u.id, u.name, u.email, x.n attempts, x.best score, x.leaves tab_leaves, x.last submitted_at, x.secs seconds, x.open working, x.attempt_id
         from (select student_id from class_members where class_id = (select class_id from assignments where id = $1) union select student_id from attempts where assignment_id = $1) m
         join users u on u.id = m.student_id

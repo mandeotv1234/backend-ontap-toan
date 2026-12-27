@@ -138,7 +138,7 @@ fn router(app: App) -> Router {
         .route("/admin/mail-test", post(mail::test))
         .route("/cron/streaks", post(mail::streaks))
         .route("/admin/classes", get(admin::classes))
-        .route("/admin/classes/{id}", put(admin::set_class_teacher))
+        .route("/admin/classes/{id}", put(admin::set_class_teachers))
         .route("/admin/overview", get(admin::overview))
         .route("/admin/settings", get(admin::settings).put(admin::save_settings))
         .route("/admin/feedback", get(feedback::list))

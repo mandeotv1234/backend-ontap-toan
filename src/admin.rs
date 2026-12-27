@@ -86,8 +86,8 @@ pub async fn edit_user(
     if done.rows_affected() == 0 {
         return Err(not_found());
     }
-    // Người thôi dạy thì lớp chờ giáo viên mới.
-    sqlx::query("update classes set teacher_id = null where teacher_id = $1 and exists (select 1 from users where id = $1 and (role = 'student' or not active))").bind(id).execute(&app.db).await?;
+    // Người thôi dạy thì rời lớp.
+    sqlx::query("delete from class_teachers where teacher_id = $1 and exists (select 1 from users where id = $1 and (role = 'student' or not active))").bind(id).execute(&app.db).await?;
     if let Some(p) = b.password {
         set_password(&app, id, p, None).await?;
     }
@@ -106,7 +106,7 @@ pub async fn decide(State(app): State<App>, _: Admin, Path(id): Path<Uuid>, Json
         return Err(conflict("Yêu cầu này đã được xử lý"));
     }
     if let Some(class) = b.class_id.filter(|_| b.approve) {
-        let done = sqlx::query("update classes set teacher_id = $2 where id = $1 and not archived").bind(class).bind(id).execute(&mut *db).await?;
+        let done = sqlx::query("insert into class_teachers (teacher_id, class_id) select $2, id from classes where id = $1 and not archived").bind(class).bind(id).execute(&mut *db).await?;
         if done.rows_affected() == 0 {
             return Err(not_found());
         }
@@ -115,25 +115,29 @@ pub async fn decide(State(app): State<App>, _: Admin, Path(id): Path<Uuid>, Json
     Ok(Json(json!({})))
 }
 pub async fn classes(State(app): State<App>, _: Admin) -> JsonRes {
-    let classes = rows!(&app.db, "select id, name, grade, teacher_id from classes where not archived order by grade, name");
+    let classes = rows!(&app.db, "select id, name, grade, array(select t.teacher_id from class_teachers t join users u on u.id = t.teacher_id where t.class_id = c.id order by u.name) teacher_ids from classes c where not archived order by grade, name");
     let teachers = rows!(&app.db, "select id, name, email from users where role <> 'student' and active and not pending order by role desc, name");
     Ok(Json(json!({ "classes": classes, "teachers": teachers })))
 }
 #[derive(Deserialize)]
-pub struct ClassTeacher {
-    teacher_id: Option<Uuid>,
+pub struct ClassTeachers {
+    teacher_ids: Vec<Uuid>,
 }
-/// Mỗi giáo viên chỉ phụ trách một lớp: chọn người đang dạy lớp khác thì hai lớp đổi giáo viên cho nhau.
-pub async fn set_class_teacher(State(app): State<App>, _: Admin, Path(id): Path<Uuid>, Json(b): Json<ClassTeacher>) -> JsonRes {
-    if let Some(t) = b.teacher_id {
-        let ok: bool = sqlx::query_scalar("select exists(select 1 from users where id = $1 and role <> 'student' and active and not pending)").bind(t).fetch_one(&app.db).await?;
-        if !ok {
-            return Err(bad("Tài khoản này không phải giáo viên"));
-        }
+/// Đặt lại danh sách giáo viên của lớp. Mỗi giáo viên chỉ phụ trách một lớp: thêm người đang dạy lớp khác thì người đó chuyển sang lớp này.
+pub async fn set_class_teachers(State(app): State<App>, _: Admin, Path(id): Path<Uuid>, Json(b): Json<ClassTeachers>) -> JsonRes {
+    let mut db = app.db.begin().await?;
+    // Khóa dòng lớp để hai lần lưu cùng lúc không trộn danh sách vào nhau.
+    let found: Option<Uuid> = sqlx::query_scalar("select id from classes where id = $1 and not archived for update").bind(id).fetch_optional(&mut *db).await?;
+    found.ok_or_else(not_found)?;
+    let ok: bool = sqlx::query_scalar("select not exists(select 1 from unnest($1::uuid[]) t(id) left join users u on u.id = t.id and u.role <> 'student' and u.active and not u.pending where u.id is null)").bind(&b.teacher_ids).fetch_one(&mut *db).await?;
+    if !ok {
+        return Err(bad("Có tài khoản không phải giáo viên đang hoạt động"));
     }
-    let done = sqlx::query("update classes c set teacher_id = case when c.id = $1 then $2 else (select teacher_id from classes where id = $1) end where c.id = $1 or c.teacher_id = $2")
-        .bind(id).bind(b.teacher_id).execute(&app.db).await?;
-    if done.rows_affected() == 0 { Err(not_found()) } else { Ok(Json(json!({}))) }
+    sqlx::query("delete from class_teachers where class_id = $1 and teacher_id <> all($2)").bind(id).bind(&b.teacher_ids).execute(&mut *db).await?;
+    sqlx::query("insert into class_teachers (teacher_id, class_id) select distinct t, $1 from unnest($2::uuid[]) t on conflict (teacher_id) do update set class_id = excluded.class_id")
+        .bind(id).bind(&b.teacher_ids).execute(&mut *db).await?;
+    db.commit().await?;
+    Ok(Json(json!({})))
 }
 pub async fn overview(State(app): State<App>, _: Admin) -> JsonRes {
     finalize_overdue(&app).await?;

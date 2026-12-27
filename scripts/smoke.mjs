@@ -47,7 +47,7 @@ assert(wait3.pending && wait3.grade === 10, JSON.stringify(wait3))
 assert((await admin.get('/admin/overview')).pending >= 1)
 const room10 = (await admin.get('/admin/classes')).classes.find((c) => c.grade === 10)
 assert(!(await admin.get('/admin/classes')).teachers.some((t) => t.id === wait3.id))
-await admin.put(`/admin/classes/${room10.id}`, { teacher_id: wait3.id }, 400)
+await admin.put(`/admin/classes/${room10.id}`, { teacher_ids: [wait3.id] }, 400)
 await admin.put(`/admin/users/${wait3.id}`, { role: 'teacher', active: true })
 await t3.post('/auth/login', who, 403)
 await s1.post(`/admin/users/${wait3.id}/decision`, { approve: true }, 403)
@@ -75,11 +75,11 @@ const ids = {}
 for (const [c, n] of [[t1, 't1'], [t2, 't2']]) ids[n] = (await c.get('/me')).id
 const room = (g) => admin.get('/admin/classes').then((r) => r.classes.find((c) => c.grade === g))
 const cls = (await room(12)).id, cls11 = (await room(11)).id
-await admin.put(`/admin/classes/${cls}`, { teacher_id: (await s1.get('/me')).id }, 400)
-await admin.put(`/admin/classes/${cls}`, { teacher_id: ids.t2 })
-await admin.put(`/admin/classes/${cls11}`, { teacher_id: ids.t1 })
-await admin.put(`/admin/classes/${cls}`, { teacher_id: ids.t1 }) // đổi chéo
-assert.equal((await room(11)).teacher_id, ids.t2)
+await admin.put(`/admin/classes/${cls}`, { teacher_ids: [(await s1.get('/me')).id] }, 400)
+await admin.put(`/admin/classes/${cls}`, { teacher_ids: [ids.t2, ids.t1, ids.t1] })
+assert.deepEqual((await room(12)).teacher_ids.toSorted(), [ids.t1, ids.t2].toSorted())
+await admin.put(`/admin/classes/${cls11}`, { teacher_ids: [ids.t2] }) // sang lớp 11 thì rời lớp 12
+assert.deepEqual([(await room(12)).teacher_ids, (await room(11)).teacher_ids], [[ids.t1], [ids.t2]])
 assert.equal((await t1.get('/me')).grade, 12)
 assert.deepEqual((await s1.get('/student/classes')).map((c) => c.name), ['12A'])
 for (const [p, b] of [['/exams', { title: 'x' }], ['/ai/question', { instruction: 'một câu đạo hàm' }]]) await t1.post(p, { ...b, grade: 11 }, 403)
@@ -104,6 +104,20 @@ step('mỗi giáo viên một lớp, chỉ ra đề khối mình; soạn, duyệ
 
 const asg = (await t1.get(`/exams/${exam}`)).assignments[0].id
 assert((await s1.get('/student/assignments')).some((a) => a.id === asg && a.class_id === cls))
+// Hai giáo viên một lớp: cùng thấy lớp, bài và kết quả, cùng sửa lịch; đề vẫn của người soạn. Rời lớp là hết quyền
+await admin.put(`/admin/classes/${cls}`, { teacher_ids: [ids.t1, ids.t2] })
+assert.equal((await t2.get('/me')).grade, 12)
+assert.deepEqual((await t2.get(`/classes/${cls}`)).teachers, ['Giáo viên t1', 'Giáo viên t2'])
+assert.equal((await s1.get('/student/classes'))[0].teacher, 'Giáo viên t1, Giáo viên t2')
+const [r1st, r2nd] = [await t1.get(`/assignments/${asg}`), await t2.get(`/assignments/${asg}`)]
+assert.deepEqual([r1st.mine, r2nd.mine, r2nd.author], [true, false, 'Giáo viên t1'])
+assert((await t2.get('/teacher/home')).recent !== null)
+await t2.put(`/assignments/${asg}`, assign)
+await t2.get(`/exams/${exam}`, 404)
+await admin.put(`/admin/classes/${cls11}`, { teacher_ids: [ids.t2] })
+await t2.get(`/assignments/${asg}`, 404)
+assert.equal((await t1.get('/me')).grade, 12)
+step('nhiều giáo viên cùng một lớp')
 // Học sinh khối khác không thấy lớp, không thấy bài, gọi thẳng cũng không vào được
 const s11 = new Client()
 await s11.post('/auth/register', { email: `s11.${run}@test.vn`, name: 'Học sinh khối 11', password: 'Matkhau@123', grade: 11 })

@@ -13,7 +13,7 @@ Học sinh tự đăng ký; giáo viên do quản trị tạo. Quyền được 
 
 ## Quyết định chính
 
-- Ba lớp cố định 10A, 11A, 12A (tạo bằng migration), mỗi lớp một giáo viên. Giáo viên chỉ ra đề cho khối của lớp mình. Học sinh thấy cả ba lớp, không cần mã; làm bài của lớp nào thì có tên trong lớp đó.
+- Ba lớp cố định 10A, 11A, 12A (tạo bằng migration), mỗi lớp có thể có nhiều giáo viên ngang quyền (bảng `class_teachers`), mỗi giáo viên chỉ một lớp. Các giáo viên cùng lớp cùng thấy học sinh, bài đã giao và kết quả, cùng sửa được lịch; nội dung đề vẫn chỉ người soạn sửa được. Giáo viên chỉ ra đề cho khối của lớp mình. Học sinh chỉ thấy lớp của khối mình, không cần mã; làm bài của lớp nào thì có tên trong lớp đó.
 - Mỗi bài của lớp có hai cách làm. **Thi có tính giờ** (`attempts.assignment_id`): có hạn nộp, giới hạn lượt, vào điểm lớp. **Luyện thi** (`attempts.practice_of`): không giờ, không giới hạn lượt, không vào điểm lớp. Cả hai theo cùng quy định hiện đáp án.
 
 - Ba loại câu theo đề tốt nghiệp: trắc nghiệm, đúng/sai (0,1 / 0,25 / 0,5 / 1 theo số ý đúng), trả lời ngắn. Điểm quy về thang 10.
