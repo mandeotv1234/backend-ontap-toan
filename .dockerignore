@@ -1,0 +1,7 @@
+.git
+.env
+.env.*
+target
+docs
+scripts
+.DS_Store
