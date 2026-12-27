@@ -5,7 +5,7 @@ use crate::{
     auth::{Student, Teacher, User},
     claude_code,
     error::*,
-    exams::{QuestionIn, TOPICS, insert_question, owns_exam},
+    exams::{QuestionIn, TOPICS, insert_question},
     grading, images, row, rows,
 };
 use anthropic::{
@@ -469,95 +469,6 @@ pub async fn one_question(State(app): State<App>, Teacher(t): Teacher, Json(b): 
     }
 }
 
-// ---------- Cách dán thủ công ----------
-
-pub async fn manual_prompt(Teacher(t): Teacher, Json(mut b): Json<GenerateIn>) -> JsonRes {
-    check_prompt(&b.prompt)?;
-    b.grade = t.author_grade()?.or(b.grade);
-    let shape = r#"{"title":"...","grade":12,"duration_min":45,"questions":[
- {"kind":"mcq","topic":"...","level":"NB","stem":"...","figure":null,"options":["...","...","...","..."],"solution":"...","correct_option":0},
- {"kind":"tf","topic":"...","level":"TH","stem":"...","options":["...","...","...","..."],"solution":"...","correct_statements":[true,false,true,false]},
- {"kind":"short","topic":"...","level":"VD","stem":"...","options":[],"solution":"...","short_answer":"12,5"}]}"#;
-    Ok(Json(json!({ "prompt": format!("{}\n\n{}\n\nChỉ trả về một khối JSON hợp lệ theo mẫu dưới đây, không viết gì thêm. correct_option tính từ 0. Trong figure dùng dấu nháy đơn cho thuộc tính SVG. Dấu \\ của LaTeX trong JSON phải viết thành \\\\.\n\n{shape}", author_rules(), exam_request(&b)) })))
-}
-#[derive(Deserialize)]
-pub struct ImportIn {
-    text: String,
-    exam_id: Option<Uuid>,
-}
-pub async fn import(State(app): State<App>, Teacher(t): Teacher, Json(b): Json<ImportIn>) -> JsonRes {
-    let grade = t.author_grade()?;
-    let raw = parse_pasted(&b.text).map_err(bad)?;
-    let (questions, skipped) = sort_out(raw.questions);
-    if questions.is_empty() {
-        return Err(bad(skipped.first().cloned().unwrap_or("Không thấy câu hỏi nào trong nội dung đã dán".into())));
-    }
-    let id = if let Some(id) = b.exam_id {
-        owns_exam(&app, id, t.id).await?;
-        let used: bool = sqlx::query_scalar("select exists(select 1 from attempts where exam_id = $1)").bind(id).fetch_one(&app.db).await?;
-        if used {
-            return Err(conflict("Đề đã có học sinh làm nên không thể thêm câu"));
-        }
-        let questions = attach_figures(&app, t.id, &questions).await?;
-        let mut tx = app.db.begin().await?;
-        for q in &questions {
-            insert_question(&mut tx, id, q).await?;
-        }
-        tx.commit().await?;
-        id
-    } else {
-        save_exam(&app, &t, &raw.title, "", grade.unwrap_or(raw.grade), raw.duration_min, &questions, false).await?
-    };
-    Ok(Json(json!({ "id": id, "added": questions.len(), "skipped": skipped })))
-}
-fn parse_pasted(text: &str) -> Result<GenExam, String> {
-    let (Some(a), Some(z)) = (text.find('{'), text.rfind('}')) else { return Err("Nội dung dán vào không có khối JSON".into()) };
-    if a > z {
-        return Err("Nội dung dán vào không có khối JSON".into());
-    }
-    let raw = &text[a..=z];
-    // "\frac" viết một dấu \ vẫn là JSON hợp lệ nhưng biến thành ký tự điều khiển, nên phải dò cả trường hợp đó.
-    let value = match serde_json::from_str::<Value>(raw) {
-        Ok(v) if !control_chars(&v) => v,
-        first => serde_json::from_str(&double_latex_slashes(raw)).or(first).map_err(|e| format!("JSON không hợp lệ ở dòng {}", e.line()))?,
-    };
-    serde_json::from_value(value).map_err(|e| format!("Thiếu hoặc sai trường dữ liệu: {e}"))
-}
-fn control_chars(v: &Value) -> bool {
-    match v {
-        Value::String(s) => s.contains(['\u{8}', '\u{c}', '\t', '\r']),
-        Value::Array(a) => a.iter().any(control_chars),
-        Value::Object(o) => o.values().any(control_chars),
-        _ => false,
-    }
-}
-fn double_latex_slashes(raw: &str) -> String {
-    const N_COMMANDS: [&str; 9] = ["neq", "ne", "nu", "nabla", "notin", "not", "ni", "nmid", "nearrow"];
-    let mut out = String::with_capacity(raw.len() + 64);
-    let mut rest = raw;
-    while let Some(i) = rest.find('\\') {
-        out.push_str(&rest[..i]);
-        let tail = &rest[i + 1..];
-        let next = tail.chars().next().unwrap_or(' ');
-        let word: String = tail.chars().take_while(char::is_ascii_alphabetic).collect();
-        let keep = match next {
-            '"' | '\\' | '/' => true,
-            'n' => !N_COMMANDS.contains(&word.as_str()),
-            'u' => tail.len() > 4 && tail.as_bytes()[1..5].iter().all(u8::is_ascii_hexdigit),
-            _ => false,
-        };
-        out.push_str(if keep { "\\" } else { "\\\\" });
-        if keep {
-            out.push(next);
-            rest = &tail[next.len_utf8()..];
-        } else {
-            rest = tail;
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
 // ---------- Hỏi AI về một câu đã làm ----------
 
 const TUTOR: &str = "Bạn là gia sư Toán THPT Việt Nam, đang giúp một học sinh xem lại bài đã nộp. Xưng 'mình', gọi học sinh là 'bạn', giọng thân thiện và khích lệ.
@@ -771,11 +682,6 @@ fn in_words(q: &Value, v: &Value) -> String {
 mod tests {
     use super::*;
 
-    fn one(stem: &str) -> String {
-        format!(r#"Đây là đề: ```json
-{{"title":"T","grade":12,"duration_min":15,"questions":[{{"kind":"short","topic":"Đạo hàm","level":"NB","stem":"{stem}","short_answer":"2.5"}}]}}
-```"#)
-    }
     #[test]
     fn follow_ups_are_split_from_the_answer() {
         let full = "Đạo hàm là $2x$.\n<<<GOI_Y>>>\n- Vì sao là 2x?\n2. Mình thử lại nhé\n\n\"Cho mình gợi ý\"\nthừa";
@@ -796,21 +702,6 @@ mod tests {
         assert_eq!(q("short", json!("2,5"), Value::Null), "BỎ TRỐNG");
         assert_eq!(q("tf", json!([true, true, false, true]), json!([null, null, null, null])), "BỎ TRỐNG");
         assert_eq!(q("tf", json!([true, true, false, true]), json!([true, false, null, true])), "ĐÚNG MỘT PHẦN\n- Ý a: trả lời đúng\n- Ý b: trả lời sai\n- Ý c: bỏ trống\n- Ý d: trả lời đúng");
-    }
-    #[test]
-    fn pasted_json_with_fences_and_escaped_latex() {
-        let e = parse_pasted(&one(r"Tính $\\frac{1}{2}$\nTa có")).ok().unwrap();
-        assert_eq!(e.questions[0].stem, "Tính $\\frac{1}{2}$\nTa có");
-        let (good, skipped) = sort_out(e.questions);
-        assert!(skipped.is_empty());
-        assert_eq!(good[0].answer, json!("2,5"));
-    }
-    #[test]
-    fn pasted_json_with_single_slashes_is_repaired() {
-        for latex in [r"\frac{1}{2}", r"\sqrt{2} \times \beta", r"x \neq 0", r"\right)"] {
-            let e = parse_pasted(&one(&format!("${latex}$ \\frac"))).ok().unwrap();
-            assert_eq!(e.questions[0].stem, format!("${latex}$ \\frac"));
-        }
     }
     #[test]
     fn schema_is_accepted_by_strict_providers() {
@@ -834,7 +725,7 @@ mod tests {
         assert!(s.to_string().contains(r#"["mcq","tf","short"]"#), "{s}");
     }
     #[test]
-    fn broken_questions_are_reported_not_imported() {
+    fn broken_questions_are_dropped_with_a_reason() {
         let e: GenExam = serde_json::from_value(json!({"title":"","grade":12,"duration_min":1,"questions":[
             {"kind":"mcq","topic":"x","level":"NB","stem":"s","options":["1","2"],"correct_option":0},
             {"kind":"tf","topic":"x","level":"NB","stem":"s","options":["1","2","3","4"],"correct_statements":[true]}]})).unwrap();

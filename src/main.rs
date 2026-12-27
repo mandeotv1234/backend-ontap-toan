@@ -152,7 +152,6 @@ fn router(app: App) -> Router {
         .route("/bank", get(exams::bank).post(exams::bank_add))
         .route("/bank/{id}", put(exams::bank_update).delete(exams::bank_delete))
         .route("/exams", get(exams::list).post(exams::create))
-        .route("/exams/import", post(ai::import))
         .route("/exams/{id}", get(exams::info).put(exams::update).delete(exams::delete))
         .route("/exams/{id}/duplicate", post(exams::duplicate))
         .route("/exams/{id}/publish", post(exams::publish))
@@ -186,7 +185,6 @@ fn router(app: App) -> Router {
         .route("/ai/exams", post(ai::generate))
         .route("/ai/jobs/{id}", get(ai::job))
         .route("/ai/question", post(ai::one_question))
-        .route("/ai/manual-prompt", post(ai::manual_prompt))
         .fallback(|| async { error::not_found() });
     Router::new()
         .nest("/api", api)

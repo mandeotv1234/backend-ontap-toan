@@ -219,12 +219,9 @@ assert.equal((await t1.post(`/exams/${copy}/to-bank`, { ids: (await t1.get(`/exa
 const mine = (await t1.get('/bank?q=M')).find((q) => q.mine)
 assert(!(await t2.get('/bank?q=M')).some((q) => q.id === mine.id))
 assert.equal((await t2.post(`/exams/${(await t2.post('/exams', { title: 'x', grade: 11 })).id}/from-bank`, { ids: [mine.id] })).added, 0)
-const pasted = JSON.stringify({ title: 'Dán', grade: 12, duration_min: 15, questions: [{ kind: 'short', topic: 'x', level: 'NB', stem: '$\\frac12$', short_answer: '0.5' }] })
-assert.equal((await t1.post('/exams/import', { text: '```json\n' + pasted + '\n```' })).added, 1)
-await t1.post('/exams/import', { text: 'không phải json' }, 400)
 for (const c of [t1, t2, s1, admin]) { await c.get('/ai/status'); await c.get('/topics') }
 await t1.get('/teacher/home'); await admin.get('/admin/overview'); await s1.get('/student/history')
-step('ngân hàng câu hỏi riêng tư, nhập đề dán tay')
+step('ngân hàng câu hỏi riêng tư')
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
 const up = (c, body) => fetch(API + '/images', { method: 'POST', headers: { cookie: c.cookie }, body })
